@@ -91,6 +91,16 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Tracks impact: zombies killed, memory freed, warnings sent
 - Toggle on/off from the popover
 
+**Memory Guardrail (anti swap-death)**
+- Protects against "swap death" — the spiral where memory pressure climbs, the kernel pages to SSD, and the machine beachballs faster than you can force-quit the runaway process
+- Reads the kernel's *real* VM pressure signal (the green/yellow/red in Activity Monitor) — not just `%used`, which can sit at 90% with zero pressure
+- Event-driven: reacts the instant the kernel raises pressure via `DispatchSource`, with an 8-second polling backstop — far faster than the 5-minute optimizer
+- Per-process RAM ceiling: flags any single workload (local model, runaway build, agent fan-out) that balloons past a configurable cap
+- **Kill before freeze** (opt-in, off by default): at *critical* pressure, force-quits the largest memory hog to keep the machine responsive — 60-second cooldown, full logging, and a notification naming what it killed
+- Tiered protection: system processes are *never* killed; editors and terminals (Code, Cursor, Xcode, Ghostty, iTerm…) are killed only as a **last resort** when one of them is itself the runaway and nothing safer would help — because a full freeze loses that work too
+- User allowlist for apps that must never be touched, even as a last resort
+- Status banner in the popover (shown under pressure) reveals whether auto-kill is armed and the likely target; one tap to its settings
+
 **RAM Report & Timeline**
 - Full report panel via Cmd+Shift+M
 - System overview, GPU stats, verdict, waste breakdown, top processes, AI model compatibility
@@ -100,6 +110,62 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 **Auto-Update**
 - Checks GitHub releases on launch
 - Shows update badge in footer when a new version is available
+
+## Surviving swap death
+
+"Swap death" is the failure mode where free RAM runs out, the kernel starts
+paging to the SSD, and the machine beachballs so hard you often can't even
+force-quit the process that caused it. It's the single worst thing a heavy
+local-AI / multi-agent dev box does to itself. The Memory Guardrail is built
+to catch it. Here's how to set it up.
+
+> _Settings → Optimizer tab → **Memory Guardrail (anti swap-death)**_
+>
+> <!-- TODO: screenshot of the popover guardrail banner under pressure -->
+> <!-- Capture: open the popover while swap/pressure is elevated; the banner -->
+> <!-- appears in the header showing armed state + likely target. -->
+
+**1. Keep the guardrail enabled (it is, by default).**
+With just this on, DevPulse watches the kernel's real memory-pressure signal
+and — when you're heading for trouble — shows a banner in the popover naming
+the biggest memory hog, so you can quit it yourself. Non-destructive.
+
+**2. Set a per-process ceiling.**
+Pick a cap (e.g. 16–32 GB depending on your RAM) under _Flag any process
+over_. Any single workload that balloons past it — a runaway build, a model
+that loaded bigger than expected, an agent fan-out — gets flagged immediately.
+This is your early warning that one process is about to eat the machine.
+
+**3. Decide whether to arm auto-kill.**
+Auto-kill is **off by default** because it can lose unsaved work. Arm it if
+you run unattended or long workloads (overnight training, multi-hour agent
+runs, "70B model on a transatlantic flight") where a freeze costs you more
+than one app. When armed and pressure hits *critical*, DevPulse force-quits
+the largest hog to keep the box alive.
+
+**4. Trust the protection tiers — but know what they do.**
+- **System processes are never killed** (WindowServer, kernel_task, Finder…).
+- **Editors and terminals are killed only as a last resort** — when one of
+  them is itself the runaway and nothing safer would relieve the pressure.
+  The reasoning: a full freeze loses that app's work *and* everything else,
+  so losing the one runaway app is the lesser evil.
+- **Add your own untouchables** to the allowlist (_Never kill these_) for
+  anything that must survive no matter what.
+
+**What happens during an event.** The guardrail SIGTERMs the target (a chance
+to flush), then SIGKILLs after 2 seconds. It respects a 60-second cooldown so
+it kills one offender, lets pressure settle, and only escalates if the machine
+is still dying. Every action is logged to
+`~/Library/Application Support/DevPulse/guardrail-log.txt` and announced with a
+notification naming what it killed and how much it freed.
+
+**Reading the popover banner.** When you're under pressure the header shows:
+- 🛡️ _"Guardrail armed — auto-kill at critical pressure"_ + the likely target
+- 🛡️ _"Guardrail: warn only (auto-kill off)"_ — the default; it will warn, not act
+- 🛡️ red _"acting on critical pressure"_ — an event is in progress
+- a crossed shield if you've disabled it entirely
+
+Tap the banner to jump straight to its settings.
 
 ## CLI for local AI agents
 
@@ -160,7 +226,7 @@ devpulse babysit --duration 660 --target-free-mb 8192 --json > flight.log &
 ollama run llama3.3:70b < queue.txt
 ```
 
-**Tool surface for coding agents.** Claude Code, Cursor, aider, and other
+**Tool surface for coding agents.** Claude Code, Cursor, aider, [Goose](https://github.com/block/goose), and other
 agents that already shell out can use `devpulse` as a tool: "free up RAM
 before this build," "what's hogging memory in this project's directory,"
 "kill stale dev servers for projects I'm not in." Single binary, stable
@@ -192,6 +258,7 @@ and symlinks the CLI to `/usr/local/bin/devpulse` (or `~/.local/bin/devpulse`).
 
 DevPulse is a native Swift app that runs in your menu bar. It uses:
 - Darwin APIs for memory stats (no shell commands for core metrics)
+- `kern.memorystatus_vm_pressure_level` sysctl + `DispatchSource` memory-pressure events for the guardrail
 - Metal + IOKit for GPU/VRAM monitoring
 - `ps` for process discovery and attribution
 - AppleScript for Chrome tab counting and graceful quit
@@ -227,6 +294,7 @@ DevPulse/Sources/
   AppAlternatives.swift    — Lighter alternative recommendations engine
   PortMonitor.swift        — Port scanning, conflict detection, process attribution
   AutoOptimizer.swift      — Background optimization agent
+  MemoryGuardrail.swift    — Anti swap-death: kernel pressure events, per-process ceiling, last-resort kill
   CleanupActions.swift     — Quick Clean, smart cleanup, dev artifact scanner
   SessionProfiles.swift    — Session profile detection, switching, learning
   Preferences.swift        — App preferences and settings storage

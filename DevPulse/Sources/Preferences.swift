@@ -64,6 +64,32 @@ class Preferences: ObservableObject {
         didSet { defaults.set(autoKillZombies, forKey: "autoKillZombies") }
     }
 
+    // MARK: - Memory Guardrail (anti swap-death)
+
+    /// Master switch for the guardrail. When on, DevPulse reacts to the kernel's
+    /// real memory-pressure signal and warns about the largest offender.
+    @Published var memoryGuardrailEnabled: Bool {
+        didSet { defaults.set(memoryGuardrailEnabled, forKey: "memoryGuardrailEnabled") }
+    }
+
+    /// Per-process RAM ceiling in GB. Any process group above this is flagged
+    /// (and becomes the auto-kill target). 0 = no ceiling.
+    @Published var procCeilingGB: Double {
+        didSet { defaults.set(procCeilingGB, forKey: "procCeilingGB") }
+    }
+
+    /// Destructive: when on, the guardrail SIGKILLs the largest non-protected
+    /// process at CRITICAL kernel pressure. Off by default — it can lose work.
+    @Published var guardrailAutoKill: Bool {
+        didSet { defaults.set(guardrailAutoKill, forKey: "guardrailAutoKill") }
+    }
+
+    /// User-defined process/app names the guardrail must never kill, on top of
+    /// the built-in protected set (system processes, editors, terminals).
+    @Published var guardrailProtectedApps: [String] {
+        didSet { defaults.set(guardrailProtectedApps, forKey: "guardrailProtectedApps") }
+    }
+
     // MARK: - Learning
 
     @Published var learnSnapshotIntervalMin: Int {
@@ -93,6 +119,10 @@ class Preferences: ObservableObject {
             "zombieMinAgeMin": 30,
             "chromeWarnGB": 10.0,
             "autoKillZombies": true,
+            "memoryGuardrailEnabled": true,
+            "procCeilingGB": 0.0,
+            "guardrailAutoKill": false,
+            "guardrailProtectedApps": [String](),
             "learnSnapshotIntervalMin": 5,
             "learnExcludedApps": [String](),
         ])
@@ -109,6 +139,10 @@ class Preferences: ObservableObject {
         self.zombieMinAgeMin = d.integer(forKey: "zombieMinAgeMin")
         self.chromeWarnGB = d.double(forKey: "chromeWarnGB")
         self.autoKillZombies = d.bool(forKey: "autoKillZombies")
+        self.memoryGuardrailEnabled = d.bool(forKey: "memoryGuardrailEnabled")
+        self.procCeilingGB = d.double(forKey: "procCeilingGB")
+        self.guardrailAutoKill = d.bool(forKey: "guardrailAutoKill")
+        self.guardrailProtectedApps = d.stringArray(forKey: "guardrailProtectedApps") ?? []
         self.learnSnapshotIntervalMin = d.integer(forKey: "learnSnapshotIntervalMin")
         self.learnExcludedApps = d.stringArray(forKey: "learnExcludedApps") ?? []
     }

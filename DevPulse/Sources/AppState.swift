@@ -23,6 +23,10 @@ class AppState: ObservableObject {
     @Published var autoOptimizerEnabled: Bool = true
     @Published var optimizerStats: OptimizerImpact = OptimizerImpact()
 
+    // Memory guardrail (anti swap-death)
+    @Published var lastGuardrailEvent: String? = nil
+    @Published var guardrailKills: Int = 0
+
 struct OptimizerImpact {
     var zombiesKilled: Int = 0
     var memoryFreedMB: Int = 0
