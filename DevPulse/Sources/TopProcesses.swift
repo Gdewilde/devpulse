@@ -71,7 +71,7 @@ private let appFamilies: [(prefix: String, parent: String)] = [
 ]
 
 /// Extract app bundle name from args (e.g., "/Applications/Google Chrome.app/..." → "Google Chrome").
-private func extractAppBundleName(from args: String) -> String? {
+func extractAppBundleName(from args: String) -> String? {
     // Match /Applications/*.app or ~/Apps/*.app
     guard let range = args.range(of: #"/(Applications|Apps)/[^/]+\.app"#, options: .regularExpression) else {
         return nil
@@ -87,7 +87,7 @@ private func extractAppBundleName(from args: String) -> String? {
 /// e.g., "claude --worktree stripe-billing" → "stripe-billing"
 ///        "claude --permission-mode auto" → "session (auto)"
 ///        "claude" → nil (will fall back to plain "claude")
-private func claudeSessionLabel(name: String, args: String) -> String? {
+func claudeSessionLabel(name: String, args: String) -> String? {
     guard name == "claude" else { return nil }
 
     // Check for --worktree flag

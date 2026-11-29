@@ -84,6 +84,21 @@ class Preferences: ObservableObject {
         didSet { defaults.set(guardrailAutoKill, forKey: "guardrailAutoKill") }
     }
 
+    /// When the guardrail acts at critical pressure and the heaviest offender
+    /// is an agent job (a process started by claude/codex…), SIGSTOP it
+    /// instead of killing it. On by default: a paused job keeps its work and
+    /// can be resumed; the guardrail escalates to kill only if pressure stays
+    /// critical after the cooldown.
+    @Published var guardrailPauseAgentJobs: Bool {
+        didSet { defaults.set(guardrailPauseAgentJobs, forKey: "guardrailPauseAgentJobs") }
+    }
+
+    /// Pause (SIGSTOP) the largest offender instead of killing it, for every
+    /// process group, not only agent jobs. Off by default.
+    @Published var guardrailPauseInsteadOfKill: Bool {
+        didSet { defaults.set(guardrailPauseInsteadOfKill, forKey: "guardrailPauseInsteadOfKill") }
+    }
+
     /// User-defined process/app names the guardrail must never kill, on top of
     /// the built-in protected set (system processes, editors, terminals).
     @Published var guardrailProtectedApps: [String] {
@@ -122,6 +137,8 @@ class Preferences: ObservableObject {
             "memoryGuardrailEnabled": true,
             "procCeilingGB": 0.0,
             "guardrailAutoKill": false,
+            "guardrailPauseAgentJobs": true,
+            "guardrailPauseInsteadOfKill": false,
             "guardrailProtectedApps": [String](),
             "learnSnapshotIntervalMin": 5,
             "learnExcludedApps": [String](),
@@ -142,6 +159,8 @@ class Preferences: ObservableObject {
         self.memoryGuardrailEnabled = d.bool(forKey: "memoryGuardrailEnabled")
         self.procCeilingGB = d.double(forKey: "procCeilingGB")
         self.guardrailAutoKill = d.bool(forKey: "guardrailAutoKill")
+        self.guardrailPauseAgentJobs = d.bool(forKey: "guardrailPauseAgentJobs")
+        self.guardrailPauseInsteadOfKill = d.bool(forKey: "guardrailPauseInsteadOfKill")
         self.guardrailProtectedApps = d.stringArray(forKey: "guardrailProtectedApps") ?? []
         self.learnSnapshotIntervalMin = d.integer(forKey: "learnSnapshotIntervalMin")
         self.learnExcludedApps = d.stringArray(forKey: "learnExcludedApps") ?? []

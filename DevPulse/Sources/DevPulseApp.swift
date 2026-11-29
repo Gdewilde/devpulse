@@ -171,6 +171,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             var inactive: [InactiveServerGroup] = []
             var gpu: GPUMemoryInfo?
             var ollama: OllamaStatus?
+            var agentJobs: AgentJobsReport = .empty
+            var pausedPids: Set<Int32> = []
 
             group.enter()
             DispatchQueue.global(qos: .utility).async {
@@ -207,6 +209,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 ollama = self.ollamaMonitor.getStatus()
                 group.leave()
             }
+            group.enter()
+            DispatchQueue.global(qos: .utility).async {
+                agentJobs = getAgentJobs()
+                pausedPids = PauseController.pausedPids()
+                group.leave()
+            }
 
             group.wait()
 
@@ -224,6 +232,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 )
                 self.appState.claudeRouting = ClaudeRoutingDetector.detect()
                 self.appState.processes = procs
+                if agentJobs != self.appState.agentJobs { self.appState.agentJobs = agentJobs }
+                if pausedPids != self.appState.pausedPids { self.appState.pausedPids = pausedPids }
                 self.appState.zombies = zombies
                 self.notifyNewZombies(zombies)
                 self.appState.dockerStats = docker
@@ -376,6 +386,34 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 for pid in proc.pids { kill(pid, SIGKILL) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
+            }
+
+        case .pauseProcesses(let pids, let label):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let result = PauseController.pause(roots: pids, label: label)
+                let msg: String
+                if result.stopped.isEmpty {
+                    let why = result.refused.first.map { "\($0.name): \($0.reason)" } ?? "process gone"
+                    msg = "Didn't pause \(label) — \(why)"
+                } else {
+                    let skipped = result.refused.isEmpty ? "" : " (skipped \(result.refused.count) protected)"
+                    msg = "Paused \(label): \(result.stopped.count) process\(result.stopped.count == 1 ? "" : "es")\(skipped)"
+                }
+                DispatchQueue.main.async {
+                    self?.appState.pauseMessage = msg
+                    self?.refreshData()
+                }
+            }
+
+        case .resumeProcesses(let pids, let label):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let resumed = PauseController.resume(roots: pids)
+                DispatchQueue.main.async {
+                    self?.appState.pauseMessage = resumed.isEmpty
+                        ? "Nothing to resume for \(label)"
+                        : "Resumed \(label)"
+                    self?.refreshData()
+                }
             }
 
         case .killPids(let pids):
