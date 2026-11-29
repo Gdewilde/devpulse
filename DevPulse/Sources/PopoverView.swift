@@ -9,7 +9,7 @@ struct PopoverView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                HeaderSection(state: state)
+                HeaderSection(state: state, onAction: onAction)
 
                 if state.ollamaStatus?.isRunning == true || state.aiMemoryBudget != nil {
                     Divider().padding(.horizontal, 16)
@@ -95,6 +95,8 @@ struct PopoverView: View {
 
 struct HeaderSection: View {
     @ObservedObject var state: AppState
+    @ObservedObject var prefs = Preferences.shared
+    var onAction: (AppAction) -> Void = { _ in }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -146,10 +148,85 @@ struct HeaderSection: View {
                 }
             }
             .padding(.top, 4)
+
+            // Memory Guardrail status — surfaces when under pressure (or after
+            // it has acted) so you can see whether auto-kill is armed and what
+            // it would target. Tap to open its settings.
+            if showGuardrail {
+                Button { onAction(.showSettings) } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: guardIcon)
+                            .font(.system(size: 12))
+                            .foregroundStyle(guardColor)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(guardTitle)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(.primary)
+                            if let detail = guardDetail {
+                                Text(detail)
+                                    .font(.system(size: 10))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity)
+                    .background(guardColor.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .padding(.top, 6)
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 12)
+    }
+
+    // MARK: - Guardrail status
+
+    /// Show when not healthy (you're in the danger zone) or after it acted.
+    private var showGuardrail: Bool {
+        state.stats.status != .healthy || state.lastGuardrailEvent != nil
+    }
+
+    private var guardArmed: Bool { prefs.memoryGuardrailEnabled && prefs.guardrailAutoKill }
+    private var guardCritical: Bool { state.stats.pressureLevel == .critical }
+
+    private var guardIcon: String {
+        if !prefs.memoryGuardrailEnabled { return "shield.slash" }
+        return prefs.guardrailAutoKill ? "shield.fill" : "shield"
+    }
+
+    private var guardColor: Color {
+        if !prefs.memoryGuardrailEnabled { return .secondary }
+        if guardCritical { return .red }
+        return prefs.guardrailAutoKill ? .blue : .orange
+    }
+
+    private var guardTitle: String {
+        if !prefs.memoryGuardrailEnabled { return "Memory guardrail off" }
+        if prefs.guardrailAutoKill {
+            return guardCritical
+                ? "Guardrail armed — acting on critical pressure"
+                : "Guardrail armed — auto-kill at critical pressure"
+        }
+        return "Guardrail: warn only (auto-kill off)"
+    }
+
+    private var guardDetail: String? {
+        if let event = state.lastGuardrailEvent { return event }
+        if !prefs.memoryGuardrailEnabled { return "Tap to enable swap-death protection" }
+        if prefs.guardrailAutoKill, let top = state.processes.first {
+            return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
+        }
+        return "Tap to arm auto-kill"
     }
 
     private var pctColor: Color {

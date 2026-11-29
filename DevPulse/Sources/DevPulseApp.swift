@@ -34,6 +34,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var reportPanel: NSPanel?
     private var eventMonitor: Any?
     private let autoOptimizer = AutoOptimizer()
+    private let memoryGuardrail = MemoryGuardrail(prefs: Preferences.shared)
     private let timelineStore = TimelineStore()
     private let swapTracker = SwapTracker()
     private let ollamaMonitor = OllamaMonitor()
@@ -88,6 +89,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // Start auto-optimizer
         autoOptimizer.appState = appState
         autoOptimizer.start()
+
+        // Start memory guardrail (anti swap-death). Self-gates on preferences,
+        // so it stays running but no-ops when the user disables it.
+        memoryGuardrail.appState = appState
+        memoryGuardrail.start()
 
         // Fetch SSD health once (slow operation)
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -847,6 +853,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         subheading("System Memory")
         mono("\(String(format: "%.0f", stats.usedGB)) / \(String(format: "%.0f", stats.totalGB)) GB used (\(Int(stats.usedPercent))%)")
         mono("Free: \(String(format: "%.1f", stats.freeGB)) GB  Compressed: \(String(format: "%.1f", stats.compressedGB)) GB  Swap: \(String(format: "%.1f", stats.swapUsedGB)) GB")
+        mono("Memory pressure: \(stats.pressureLevel.label)")
+        if let event = appState.lastGuardrailEvent {
+            mono("Guardrail: \(event)")
+        }
 
         if let gpu = appState.gpuMemory {
             subheading("GPU / Unified Memory (for Local AI)")
