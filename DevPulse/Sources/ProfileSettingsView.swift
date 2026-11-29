@@ -139,9 +139,93 @@ struct NotificationSettingsTab: View {
 
 struct OptimizerSettingsTab: View {
     @ObservedObject var prefs: Preferences
+    @State private var protectInput = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
+            SettingsGroup(title: "Memory Guardrail (anti swap-death)") {
+                Toggle("Enable memory guardrail", isOn: $prefs.memoryGuardrailEnabled)
+                Text("Watches the kernel's real memory-pressure signal and warns you about the biggest memory hog before the Mac starts thrashing swap.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if prefs.memoryGuardrailEnabled {
+                    HStack {
+                        Text("Flag any process over")
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Picker("", selection: Binding(
+                            get: { Int(prefs.procCeilingGB) },
+                            set: { prefs.procCeilingGB = Double($0) }
+                        )) {
+                            Text("Off").tag(0)
+                            Text("8 GB").tag(8)
+                            Text("12 GB").tag(12)
+                            Text("16 GB").tag(16)
+                            Text("24 GB").tag(24)
+                            Text("32 GB").tag(32)
+                        }
+                        .pickerStyle(.menu)
+                        .frame(width: 90)
+                    }
+                    .padding(.leading, 20)
+
+                    Toggle("Auto-kill the worst offender at critical pressure", isOn: $prefs.guardrailAutoKill)
+                        .padding(.leading, 20)
+                    if prefs.guardrailAutoKill {
+                        Toggle("Pause agent jobs instead of killing them", isOn: $prefs.guardrailPauseAgentJobs)
+                            .padding(.leading, 40)
+                        Toggle("Pause instead of kill for everything else", isOn: $prefs.guardrailPauseInsteadOfKill)
+                            .padding(.leading, 40)
+                        Text("Pause sends SIGSTOP: the process stops using CPU at once and keeps its work; resume it from the popover or with `devpulse resume all`. Its memory stays allocated but is the first the kernel compresses or swaps out. If pressure is still critical after the 60 s cooldown, the guardrail moves on to the next offender.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.tertiary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 40)
+                        Text("⚠️ Destructive. At critical pressure DevPulse force-quits the largest memory hog to prevent a freeze — this can lose unsaved work. System processes are never killed; editors and terminals are killed only as a last resort, when one of them is itself the runaway and nothing safer would help.")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 20)
+                    }
+
+                    // Protected apps the guardrail must never kill.
+                    Text("Never kill these, even as a last resort (in addition to system processes):")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.tertiary)
+                        .padding(.leading, 20)
+                    FlowLayout(spacing: 4) {
+                        ForEach(prefs.guardrailProtectedApps, id: \.self) { app in
+                            HStack(spacing: 3) {
+                                Text(app).font(.system(size: 11))
+                                Button {
+                                    prefs.guardrailProtectedApps.removeAll { $0 == app }
+                                } label: {
+                                    Image(systemName: "xmark").font(.system(size: 8, weight: .bold))
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.blue.opacity(0.1))
+                            .foregroundStyle(.blue)
+                            .clipShape(Capsule())
+                        }
+                    }
+                    .padding(.leading, 20)
+                    HStack {
+                        TextField("Process or app name", text: $protectInput)
+                            .textFieldStyle(.roundedBorder)
+                            .font(.system(size: 12))
+                            .onSubmit { addProtected() }
+                        Button("Add") { addProtected() }
+                            .disabled(protectInput.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    .padding(.leading, 20)
+                }
+            }
+
             SettingsGroup(title: "Zombies") {
                 Toggle("Auto-kill zombie processes", isOn: $prefs.autoKillZombies)
                 if prefs.autoKillZombies {
@@ -197,6 +281,13 @@ struct OptimizerSettingsTab: View {
             }
         }
         .padding(20)
+    }
+
+    private func addProtected() {
+        let name = protectInput.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, !prefs.guardrailProtectedApps.contains(name) else { return }
+        prefs.guardrailProtectedApps.append(name)
+        protectInput = ""
     }
 }
 

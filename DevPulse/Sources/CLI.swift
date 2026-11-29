@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route",
+        "babysit", "route", "jobs", "pause", "resume", "budget",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -51,6 +51,10 @@ enum CLI {
         case "watch":             return runWatch(flags: flags)
         case "babysit":           return runBabysit(flags: flags)
         case "route":             return runRoute(flags: flags, json: json)
+        case "jobs":              return runJobs(json: json)
+        case "pause":             return runPause(flags: flags, json: json)
+        case "resume":            return runResume(flags: flags, json: json)
+        case "budget":            return runBudget(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -789,6 +793,16 @@ enum CLI {
                 [--max-latency-ms N] [--prefer cost|quality|latency]
                                        hybrid local/cloud routing decision.
                                        Exits 0=local, 1=cloud, 2=either, 3=can't
+          jobs                         heavy processes started by agent CLIs
+                                       (claude, codex…), grouped per session
+          pause <pid|name>             SIGSTOP a process and its children
+                                       (never system procs, terminals/editors,
+                                       DevPulse, or an agent CLI itself)
+          resume <pid|name|all>        SIGCONT what was paused
+          budget [--cpu N] [--mem 8G] [--swap-max 80%|8G] [--idle 5m]
+                 [--wait] [--timeout 2h] [--interval 30s]
+                                       admission check before heavy work.
+                                       Exits 0=fits, 1=doesn't, 2=timed out
           version                      print version
 
         global flags:
@@ -806,6 +820,9 @@ enum CLI {
           devpulse babysit --duration 660 --json > flight.log
           devpulse route --task autocomplete --max-latency-ms 100  # → exit 0 (local)
           devpulse route --task complex-reasoning --prefer quality # → exit 1 (cloud)
+          devpulse jobs --json | jq '.sessions[].jobs[].label'
+          devpulse pause python && devpulse resume all
+          devpulse budget --cpu 6 --mem 8G --wait --timeout 2h && python heavy.py
         """)
     }
 

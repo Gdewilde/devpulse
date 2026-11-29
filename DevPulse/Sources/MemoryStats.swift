@@ -29,9 +29,16 @@ struct MemoryStats {
 
     var usedPercent: Double { Double(usedBytes) / Double(totalRAM) * 100 }
 
+    /// The kernel's real VM pressure level — the same green/yellow/red signal
+    /// Activity Monitor shows. Queried live (sysctl is cheap). This is the true
+    /// "am I about to swap?" indicator; `usedPercent` is not — a Mac can sit at
+    /// 90% used with zero pressure because inactive pages are reclaimable.
+    var pressureLevel: MemoryPressureLevel { currentMemoryPressureLevel() }
+
     var status: HealthStatus {
-        if swapUsedGB >= 30 || usedPercent >= 90 { return .critical }
-        if swapUsedGB >= 10 || usedPercent >= 75 { return .warning }
+        let pressure = pressureLevel
+        if pressure == .critical || swapUsedGB >= 30 || usedPercent >= 90 { return .critical }
+        if pressure == .warning || swapUsedGB >= 10 || usedPercent >= 75 { return .warning }
         return .healthy
     }
 
@@ -83,6 +90,37 @@ struct MemoryStats {
             total: Double(swapUsage.xsu_total) / 1_048_576
         )
     }
+}
+
+// MARK: - Kernel Memory Pressure (the real Activity Monitor signal)
+
+enum MemoryPressureLevel: Int {
+    case normal = 1
+    case warning = 2
+    case critical = 4
+
+    var label: String {
+        switch self {
+        case .normal:   return "Normal"
+        case .warning:  return "Elevated"
+        case .critical: return "Critical"
+        }
+    }
+
+    /// True kernel signal that page reclaim / swap is imminent or underway.
+    var isUnderPressure: Bool { self != .normal }
+}
+
+/// Read `kern.memorystatus_vm_pressure_level` — the kernel's own assessment of
+/// memory pressure (1 = normal, 2 = warning, 4 = critical). This is what drives
+/// Activity Monitor's pressure graph and is the earliest reliable warning that
+/// the machine is heading toward swap thrashing.
+func currentMemoryPressureLevel() -> MemoryPressureLevel {
+    var level: Int32 = 0
+    var size = MemoryLayout<Int32>.size
+    let result = sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0)
+    guard result == 0 else { return .normal }
+    return MemoryPressureLevel(rawValue: Int(level)) ?? .normal
 }
 
 enum HealthStatus: String {

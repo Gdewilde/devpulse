@@ -64,6 +64,47 @@ class Preferences: ObservableObject {
         didSet { defaults.set(autoKillZombies, forKey: "autoKillZombies") }
     }
 
+    // MARK: - Memory Guardrail (anti swap-death)
+
+    /// Master switch for the guardrail. When on, DevPulse reacts to the kernel's
+    /// real memory-pressure signal and warns about the largest offender.
+    @Published var memoryGuardrailEnabled: Bool {
+        didSet { defaults.set(memoryGuardrailEnabled, forKey: "memoryGuardrailEnabled") }
+    }
+
+    /// Per-process RAM ceiling in GB. Any process group above this is flagged
+    /// (and becomes the auto-kill target). 0 = no ceiling.
+    @Published var procCeilingGB: Double {
+        didSet { defaults.set(procCeilingGB, forKey: "procCeilingGB") }
+    }
+
+    /// Destructive: when on, the guardrail SIGKILLs the largest non-protected
+    /// process at CRITICAL kernel pressure. Off by default — it can lose work.
+    @Published var guardrailAutoKill: Bool {
+        didSet { defaults.set(guardrailAutoKill, forKey: "guardrailAutoKill") }
+    }
+
+    /// When the guardrail acts at critical pressure and the heaviest offender
+    /// is an agent job (a process started by claude/codex…), SIGSTOP it
+    /// instead of killing it. On by default: a paused job keeps its work and
+    /// can be resumed; the guardrail escalates to kill only if pressure stays
+    /// critical after the cooldown.
+    @Published var guardrailPauseAgentJobs: Bool {
+        didSet { defaults.set(guardrailPauseAgentJobs, forKey: "guardrailPauseAgentJobs") }
+    }
+
+    /// Pause (SIGSTOP) the largest offender instead of killing it, for every
+    /// process group, not only agent jobs. Off by default.
+    @Published var guardrailPauseInsteadOfKill: Bool {
+        didSet { defaults.set(guardrailPauseInsteadOfKill, forKey: "guardrailPauseInsteadOfKill") }
+    }
+
+    /// User-defined process/app names the guardrail must never kill, on top of
+    /// the built-in protected set (system processes, editors, terminals).
+    @Published var guardrailProtectedApps: [String] {
+        didSet { defaults.set(guardrailProtectedApps, forKey: "guardrailProtectedApps") }
+    }
+
     // MARK: - Learning
 
     @Published var learnSnapshotIntervalMin: Int {
@@ -93,6 +134,12 @@ class Preferences: ObservableObject {
             "zombieMinAgeMin": 30,
             "chromeWarnGB": 10.0,
             "autoKillZombies": true,
+            "memoryGuardrailEnabled": true,
+            "procCeilingGB": 0.0,
+            "guardrailAutoKill": false,
+            "guardrailPauseAgentJobs": true,
+            "guardrailPauseInsteadOfKill": false,
+            "guardrailProtectedApps": [String](),
             "learnSnapshotIntervalMin": 5,
             "learnExcludedApps": [String](),
         ])
@@ -109,6 +156,12 @@ class Preferences: ObservableObject {
         self.zombieMinAgeMin = d.integer(forKey: "zombieMinAgeMin")
         self.chromeWarnGB = d.double(forKey: "chromeWarnGB")
         self.autoKillZombies = d.bool(forKey: "autoKillZombies")
+        self.memoryGuardrailEnabled = d.bool(forKey: "memoryGuardrailEnabled")
+        self.procCeilingGB = d.double(forKey: "procCeilingGB")
+        self.guardrailAutoKill = d.bool(forKey: "guardrailAutoKill")
+        self.guardrailPauseAgentJobs = d.bool(forKey: "guardrailPauseAgentJobs")
+        self.guardrailPauseInsteadOfKill = d.bool(forKey: "guardrailPauseInsteadOfKill")
+        self.guardrailProtectedApps = d.stringArray(forKey: "guardrailProtectedApps") ?? []
         self.learnSnapshotIntervalMin = d.integer(forKey: "learnSnapshotIntervalMin")
         self.learnExcludedApps = d.stringArray(forKey: "learnExcludedApps") ?? []
     }
