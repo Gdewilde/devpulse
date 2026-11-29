@@ -24,6 +24,11 @@ struct PopoverView: View {
                 Divider().padding(.horizontal, 16)
                 ProcessSection(state: state, onAction: onAction)
 
+                if !state.agentJobs.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                    AgentJobsSection(state: state, onAction: onAction)
+                }
+
                 if hasOverhead {
                     Divider().padding(.horizontal, 16)
                     OverheadSection(state: state, onAction: onAction)
@@ -213,9 +218,10 @@ struct HeaderSection: View {
     private var guardTitle: String {
         if !prefs.memoryGuardrailEnabled { return "Memory guardrail off" }
         if prefs.guardrailAutoKill {
+            let verb = prefs.guardrailPauseInsteadOfKill ? "auto-pause" : "auto-kill"
             return guardCritical
                 ? "Guardrail armed — acting on critical pressure"
-                : "Guardrail armed — auto-kill at critical pressure"
+                : "Guardrail armed — \(verb) at critical pressure"
         }
         return "Guardrail: warn only (auto-kill off)"
     }
@@ -223,6 +229,10 @@ struct HeaderSection: View {
     private var guardDetail: String? {
         if let event = state.lastGuardrailEvent { return event }
         if !prefs.memoryGuardrailEnabled { return "Tap to enable swap-death protection" }
+        if prefs.guardrailAutoKill, prefs.guardrailPauseAgentJobs,
+           let job = state.agentJobs.allJobs.filter({ $0.rssMB >= 1024 && !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
+            return "Would pause agent job: \(job.label) · \(job.rssFormatted)"
+        }
         if prefs.guardrailAutoKill, let top = state.processes.first {
             return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
         }
@@ -300,6 +310,7 @@ struct ProcessSection: View {
                 ProcessRow(
                     proc: proc,
                     chromeStats: proc.name == "Chrome" ? state.chromeStats : nil,
+                    isPaused: !state.pausedPids.isDisjoint(with: proc.pids),
                     onAction: onAction
                 )
             }
@@ -311,6 +322,7 @@ struct ProcessSection: View {
 struct ProcessRow: View {
     let proc: ProcessInfo_Memory
     let chromeStats: ChromeStats?
+    var isPaused: Bool = false
     var onAction: (AppAction) -> Void
     @State private var expanded = false
     @State private var isHovered = false
@@ -333,6 +345,7 @@ struct ProcessRow: View {
                             .lineLimit(1)
                     }
                     Spacer()
+                    if isPaused { PausedBadge() }
                     Text(proc.memoryFormatted)
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(memColor)
@@ -383,6 +396,14 @@ struct ProcessRow: View {
                             Button("Quit") { onAction(.quit(proc)) }
                                 .font(.system(size: 11, weight: .medium))
                         }
+                        if isPaused {
+                            Button("Resume") { onAction(.resumeProcesses(proc.pids, label: proc.name)) }
+                                .font(.system(size: 11, weight: .medium))
+                        } else {
+                            Button("Pause") { onAction(.pauseProcesses(proc.pids, label: proc.name)) }
+                                .font(.system(size: 11, weight: .medium))
+                                .help("SIGSTOP: stops using CPU at once, keeps its state. Resume continues it.")
+                        }
                         Button("Force Quit") { onAction(.forceQuit(proc)) }
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(.red)
@@ -398,6 +419,139 @@ struct ProcessRow: View {
 
     private var memColor: Color {
         proc.memoryMB >= 4000 ? .red : proc.memoryMB >= 2000 ? .orange : .secondary
+    }
+}
+
+// MARK: - Agent Jobs
+
+/// Heavy processes started by agent CLIs (claude, codex…), per session, with
+/// Pause / Resume. Shown only when there is at least one heavy job.
+struct AgentJobsSection: View {
+    @ObservedObject var state: AppState
+    var onAction: (AppAction) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SectionLabel("Agent jobs")
+
+            ForEach(state.agentJobs.sessions) { session in
+                AgentSessionHeader(title: session.label, subtitle: "pid \(session.pid)")
+                ForEach(session.jobs) { job in
+                    AgentJobRow(job: job, paused: isPaused(job), onAction: onAction)
+                }
+            }
+
+            if !state.agentJobs.detached.isEmpty {
+                AgentSessionHeader(title: "Detached", subtitle: "parent unknown")
+                ForEach(state.agentJobs.detached) { job in
+                    AgentJobRow(job: job, paused: isPaused(job), onAction: onAction)
+                }
+            }
+
+            if let msg = state.pauseMessage {
+                Text(msg)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 4)
+            }
+        }
+        .padding(.bottom, 4)
+    }
+
+    private func isPaused(_ job: AgentJob) -> Bool {
+        job.isStopped || state.pausedPids.contains(job.pid)
+    }
+}
+
+struct AgentSessionHeader: View {
+    let title: String
+    let subtitle: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "terminal")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+            Text(title)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            Text(subtitle)
+                .font(.system(size: 10))
+                .foregroundStyle(.quaternary)
+            Spacer()
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 1)
+    }
+}
+
+struct AgentJobRow: View {
+    let job: AgentJob
+    let paused: Bool
+    var onAction: (AppAction) -> Void
+    @State private var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(job.label)
+                .font(.system(size: 11))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            if job.attribution == .folder {
+                Image(systemName: "folder")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.tertiary)
+                    .help("Reparented to launchd; attributed by its working folder, not its parent")
+            }
+            Spacer(minLength: 4)
+            if paused {
+                PausedBadge()
+            } else {
+                Text("\(Int(job.cpuPercent.rounded()))%")
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(job.cpuPercent >= 300 ? .red : job.cpuPercent >= 100 ? .orange : .secondary)
+            }
+            Text(job.rssFormatted)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(job.rssMB >= 4096 ? .red : job.rssMB >= 2048 ? .orange : .secondary)
+            Text(job.elapsedFormatted)
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(.tertiary)
+                .frame(width: 44, alignment: .trailing)
+            Button {
+                onAction(paused
+                    ? .resumeProcesses(job.treePids, label: job.label)
+                    : .pauseProcesses([job.pid], label: job.label))
+            } label: {
+                Text(paused ? "Resume" : "Pause")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(paused ? .blue : .orange)
+            }
+            .buttonStyle(.borderless)
+            .help(paused
+                ? "SIGCONT: continue where it left off"
+                : "SIGSTOP \(job.treePids.count) process\(job.treePids.count == 1 ? "" : "es"): frees the CPU at once, keeps its work")
+        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 2)
+        .background(isHovered ? Color.primary.opacity(0.05) : Color.clear)
+        .onHover { isHovered = $0 }
+    }
+}
+
+struct PausedBadge: View {
+    var body: some View {
+        Text("Paused")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.blue)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
+            .background(Color.blue.opacity(0.12), in: Capsule())
     }
 }
 
@@ -2730,6 +2884,10 @@ enum AppAction {
     case quit(ProcessInfo_Memory)
     case forceQuit(ProcessInfo_Memory)
     case killPids([Int32])
+    /// SIGSTOP these pids and their descendants (safety-checked).
+    case pauseProcesses([Int32], label: String)
+    /// SIGCONT these pids and their descendants.
+    case resumeProcesses([Int32], label: String)
     case showReport
     case showTimeline
     case showBabysitDashboard

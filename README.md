@@ -99,7 +99,27 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - **Kill before freeze** (opt-in, off by default): at *critical* pressure, force-quits the largest memory hog to keep the machine responsive — 60-second cooldown, full logging, and a notification naming what it killed
 - Tiered protection: system processes are *never* killed; editors and terminals (Code, Cursor, Xcode, Ghostty, iTerm…) are killed only as a **last resort** when one of them is itself the runaway and nothing safer would help — because a full freeze loses that work too
 - User allowlist for apps that must never be touched, even as a last resort
+- **Pause before kill** _(v1.8)_: when the heaviest offender is an agent job, it is paused (SIGSTOP), not killed — on by default once the guardrail is armed. Optionally pause instead of kill for every process group
+- Warnings name the heaviest agent job and the session that started it
 - Status banner in the popover (shown under pressure) reveals whether auto-kill is armed and the likely target; one tap to its settings
+
+**Agent Jobs** _(v1.8)_
+- Attributes heavy processes to the coding-agent session that started them (Claude Code, Codex, Gemini CLI, aider, goose, opencode…) by walking the parent-pid tree: `claude → zsh → node → python`
+- Jobs that were `nohup`'d or disowned and reparented to launchd are matched to a live session by working folder, and marked as such; when no session folder matches, they are listed as **detached, parent unknown** rather than blamed on anyone
+- Popover section "Agent jobs": per session (`claude · splat-pipeline`), each heavy child (CPU ≥ 50% or RSS ≥ 1 GB) with name, CPU%, RSS and elapsed time
+- `devpulse jobs [--json]` for the same from the terminal or another agent
+
+**Pause / Resume** _(v1.8)_
+- Pause any agent job or app-family row: SIGSTOP to the process and its children; Resume sends SIGCONT and it continues where it left off
+- Stops CPU use at once without losing work — the right first move for an overnight training run that is starving the machine
+- Never pauses system processes, your terminals, editors and interactive shells, DevPulse itself, or an agent CLI itself (only its children), plus anything on your never-touch list
+- Paused state is kept in `~/Library/Application Support/DevPulse/paused.json` (with each process's start time, so a recycled pid is never mistaken for a paused one): the popover shows "Paused" across refreshes, and the CLI and app share it
+- `devpulse pause <pid|name>` / `devpulse resume <pid|name|all>`
+- The guardrail pauses agent jobs instead of killing them by default, and can pause instead of kill for everything else
+
+**Resource Budget** _(v1.8)_
+- `devpulse budget` — an admission check agents call before heavy work: free cores (sampled), available memory, swap, kernel pressure, and optionally how long you've been away from the keyboard
+- `--wait` polls until the budget fits (or `--timeout`), so a job queue waits its turn instead of piling on
 
 **RAM Report & Timeline**
 - Full report panel via Cmd+Shift+M
@@ -152,6 +172,17 @@ the largest hog to keep the box alive.
 - **Add your own untouchables** to the allowlist (_Never kill these_) for
   anything that must survive no matter what.
 
+**5. Prefer pause for agent jobs (on by default).**
+With _Pause agent jobs instead of killing them_ on, the guardrail's first move
+at critical pressure is to SIGSTOP the heaviest agent job (a process a Claude
+Code / Codex session started) instead of killing anything. The job keeps its
+work; resume it from the popover or with `devpulse resume all`. A paused
+process still holds its memory, but nothing touches it, so the kernel
+compresses or swaps it out first, and its CPU is free at once. If pressure is
+still critical after the cooldown, the guardrail moves on to the next
+offender. _Pause instead of kill for everything else_ extends this to every
+process group.
+
 **What happens during an event.** The guardrail SIGTERMs the target (a chance
 to flush), then SIGKILLs after 2 seconds. It respects a 60-second cooldown so
 it kills one offender, lets pressure settle, and only escalates if the machine
@@ -181,6 +212,9 @@ devpulse zombies --kill                          # reclaim orphaned dev procs
 devpulse ai --before-load 42000 --auto-clean     # pre-flight + auto-reclaim
 devpulse watch --interval 15                     # NDJSON stream
 devpulse babysit --target-free-mb 8192 --json    # long-run watchdog
+devpulse jobs                                    # heavy jobs per agent session
+devpulse pause 11193 && devpulse resume all      # SIGSTOP / SIGCONT a job tree
+devpulse budget --cpu 6 --mem 8G --wait          # admission check before heavy work
 ```
 
 `status` and `watch` include battery — percent, AC state, time-to-empty,
@@ -225,6 +259,72 @@ the literal "70B model on an 11-hour transatlantic flight" workflow.
 devpulse babysit --duration 660 --target-free-mb 8192 --json > flight.log &
 ollama run llama3.3:70b < queue.txt
 ```
+
+### Agent jobs, pause, and the resource budget
+
+Coding agents start heavy background work through their shell tool — a
+COLMAP reconstruction, a Gaussian-splat trainer, an ffmpeg encode — and when
+two of them run at once the Mac crawls while the process list says only
+"Python 712%". `devpulse jobs` says which session started what:
+
+```
+$ devpulse jobs
+claude · splat-pipeline  (pid 83966)
+   11193  python splat-sfm.py            712%    8.4 GB      12m  +2 children
+   11240  brush_app                       96%    3.1 GB      40m  [matched by folder]
+detached, parent unknown  (reparented to launchd; no session folder matches)
+    4010  ffmpeg                          95%   97 MB      50m
+
+5 agent sessions, 1 with heavy jobs · pause one: devpulse pause <pid>
+```
+
+Attribution is by parent-pid ancestry. A job that was `nohup`'d and
+reparented to launchd has lost its parent; if its working folder is inside a
+live session's folder it is attributed to that session and marked
+`[matched by folder]` (JSON: `"attribution": "folder"`). Otherwise it is
+listed as detached: whether an agent started it is unknowable after the fact.
+
+`devpulse pause <pid|name>` stops a job and its children with SIGSTOP;
+`devpulse resume <pid|name|all>` continues them. A name matches agent-job
+labels (`splat-sfm`), process names (`python`) or app-family rows (`Chrome`).
+System processes, terminals, editors, interactive shells, DevPulse and the
+agent CLI itself are always skipped, and the output says why.
+
+**Resource budget.** An agent calls `devpulse budget` before it starts
+something heavy, and waits its turn instead of piling on:
+
+```bash
+devpulse budget [--cpu N] [--mem 8G] [--swap-max 80%|8G] [--idle 5m] \
+                [--wait] [--timeout 2h] [--interval 30s] [--json]
+```
+
+| Check | Passes when |
+|---|---|
+| `--cpu N` | at least N cores are not busy over a 1-second sample |
+| `--mem 8G` | free + reclaimable memory ≥ 8 GB |
+| `--swap-max 80%` / `8G` | swap in use ≤ 80% of the swap files, or ≤ 8 GB |
+| `--idle 5m` | no keyboard/mouse input for 5 minutes (HIDIdleTime) |
+| _(always)_ | kernel memory pressure isn't critical; elevated pressure fails a `--mem` request |
+
+Exit codes: `0` fits, `1` doesn't fit (the failing checks are printed, with
+the heaviest agent jobs), `2` `--wait` timed out, `64` bad flags. With
+`--wait` it re-checks every 30 s (`--interval`) and prints progress to stderr.
+
+A shell job queue that runs one heavy step at a time, only when the Mac has
+room:
+
+```bash
+#!/bin/zsh
+# run-queue.sh — each job waits until 6 cores and 8 GB are free
+for scene in lobby pool rooftop; do
+  devpulse budget --cpu 6 --mem 8G --swap-max 80% --wait --timeout 2h || {
+    echo "no room for $scene after 2h, skipping"; continue; }
+  python heavy.py "$scene"
+done
+```
+
+Or inline: `devpulse budget --cpu 6 --mem 8G --wait && python heavy.py`.
+Overnight-only work adds `--idle 15m` so it starts once you've stepped away.
 
 **Tool surface for coding agents.** Claude Code, Cursor, aider, [Goose](https://github.com/block/goose), and other
 agents that already shell out can use `devpulse` as a tool: "free up RAM

@@ -27,6 +27,13 @@ class AppState: ObservableObject {
     @Published var lastGuardrailEvent: String? = nil
     @Published var guardrailKills: Int = 0
 
+    // Agent jobs + pause state (v1.8)
+    @Published var agentJobs: AgentJobsReport = .empty
+    /// Pids DevPulse paused that are still stopped (from paused.json, verified live).
+    @Published var pausedPids: Set<Int32> = []
+    /// Last pause/resume outcome, shown under the Agent jobs section.
+    @Published var pauseMessage: String? = nil
+
 struct OptimizerImpact {
     var zombiesKilled: Int = 0
     var memoryFreedMB: Int = 0

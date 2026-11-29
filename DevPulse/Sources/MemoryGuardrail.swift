@@ -127,18 +127,74 @@ final class MemoryGuardrail {
             ? killable.filter { $0.memoryMB >= ceilingMB }
             : []
 
-        // Layer 3: kill before freeze — only on CRITICAL, only when armed.
+        let agentJobs = getAgentJobs()
+
+        // Layer 3: act before freeze — only on CRITICAL, only when armed.
         if level == .critical && prefs.guardrailAutoKill {
-            let pool = breaches.isEmpty ? killable : breaches
+            let paused = PauseController.pausedPids()
+
+            // 3a. Agent jobs are paused, not killed (default): the heaviest
+            //     agent job not already paused. A job paused earlier that
+            //     didn't relieve the pressure is skipped, so the next event
+            //     escalates to the kill path below.
+            if prefs.guardrailPauseAgentJobs,
+               let job = agentJobs.allJobs
+                   .filter({ !$0.isStopped && !paused.contains($0.pid) && $0.rssMB >= 1024 })
+                   .max(by: { $0.rssMB < $1.rssMB }) {
+                if attemptPause(pids: [job.pid], label: describe(job, in: agentJobs), freedMB: job.rssMB) { return }
+            }
+
+            // Skip groups that are already fully paused: pausing again does
+            // nothing, and killing a paused job loses the work pausing saved.
+            let unpaused = killable.filter { !Set($0.pids).isSubset(of: paused) }
+            let unpausedBreaches = breaches.filter { !Set($0.pids).isSubset(of: paused) }
+            let pool = unpausedBreaches.isEmpty ? unpaused : unpausedBreaches
             if let target = selectTarget(from: pool) {
-                attemptKill(target, lastResort: isSoftProtected(target))
-                return
+                if prefs.guardrailPauseInsteadOfKill {
+                    if attemptPause(pids: target.pids, label: target.displayName, freedMB: target.memoryMB) { return }
+                } else {
+                    attemptKill(target, lastResort: isSoftProtected(target))
+                    return
+                }
             }
         }
 
         // Otherwise just warn (non-destructive, naming the actual culprit —
         // including soft-protected apps, so a runaway editor isn't hidden).
-        warn(level: level, breaches: breaches, top: killable.max(by: { $0.memoryMB < $1.memoryMB }))
+        warn(level: level, breaches: breaches, top: killable.max(by: { $0.memoryMB < $1.memoryMB }),
+             agentJobs: agentJobs)
+    }
+
+    /// "python splat-sfm.py (claude · splat-pipeline)"
+    private func describe(_ job: AgentJob, in report: AgentJobsReport) -> String {
+        if let s = report.sessions.first(where: { $0.jobs.contains(job) }) {
+            return "\(job.label) (\(s.label))"
+        }
+        return "\(job.label) (detached)"
+    }
+
+    // MARK: - Pause
+
+    /// SIGSTOP a target and its children. Shares the kill cooldown. Returns
+    /// false when nothing could be paused (all refused by `PauseSafety`), so
+    /// the caller can fall back.
+    private func attemptPause(pids: [Int32], label: String, freedMB: Int) -> Bool {
+        let now = Date()
+        guard now.timeIntervalSince(lastKill) >= killCooldown else { return true }
+        let result = PauseController.pause(roots: pids, label: label)
+        guard !result.stopped.isEmpty else { return false }
+        lastKill = now
+
+        let sizeStr = format(mb: freedMB)
+        log("CRITICAL pressure — paused \(label) (\(sizeStr), pids: \(result.stopped.map(\.pid)))")
+        notify(
+            title: "Guardrail paused \(label)",
+            body: "Critical memory pressure. Paused (not killed) \(label), \(sizeStr). Resume it from DevPulse or with: devpulse resume all"
+        )
+        DispatchQueue.main.async { [weak self] in
+            self?.appState?.lastGuardrailEvent = "Paused \(label) (\(sizeStr)) — critical pressure"
+        }
+        return true
     }
 
     /// Pick what to kill: the largest unprotected hog, falling back to the
@@ -205,7 +261,8 @@ final class MemoryGuardrail {
 
     // MARK: - Warn
 
-    private func warn(level: MemoryPressureLevel, breaches: [ProcessInfo_Memory], top: ProcessInfo_Memory?) {
+    private func warn(level: MemoryPressureLevel, breaches: [ProcessInfo_Memory], top: ProcessInfo_Memory?,
+                      agentJobs: AgentJobsReport) {
         guard prefs.notifyMemoryPressure else { return }
         let now = Date()
         guard now.timeIntervalSince(lastWarn) >= warnCooldown else { return }
@@ -218,6 +275,11 @@ final class MemoryGuardrail {
             body += prefs.guardrailAutoKill
                 ? " Auto-kill is armed if pressure goes critical."
                 : " Quit it, or arm auto-kill in DevPulse settings."
+        }
+        // Name the heaviest agent job: a process family like "Python" hides
+        // which agent session started it.
+        if let job = agentJobs.allJobs.filter({ !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
+            body += " Agent job: \(describe(job, in: agentJobs)), \(Int(job.cpuPercent))% CPU, \(job.rssFormatted)."
         }
 
         log("WARN (\(level.label)): \(body)")
