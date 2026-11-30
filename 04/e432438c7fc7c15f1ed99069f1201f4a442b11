@@ -1,0 +1,21 @@
+DevPulse/Sources/TopProcesses.swift
+  s_10891d2c264c75::t_e3cf93b4fd556b 910-941
+  s_10891d2c264c75::t_ae82835f424d9b 996-1005
+  s_10891d2c264c75::t_cd34182841e8bc 1027-1032
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "04e432438c7fc7c15f1ed99069f1201f4a442b11",
+  "prompts": {},
+  "sessions": {
+    "s_10891d2c264c75": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2e8bbfa7-6857-410f-a223-11c31e493e3f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
