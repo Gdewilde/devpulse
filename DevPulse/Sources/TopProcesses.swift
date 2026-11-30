@@ -907,6 +907,38 @@ struct ZombieGroup {
     let kind: ZombieKind
 }
 
+/// True when a Claude Code agent started the process: an ancestor is a live
+/// `claude`, or its environment carries Claude Code's markers. The environment
+/// survives reparenting, so this also catches orphans whose session has ended.
+func isAgentOwned(pid: Int32, parentOf: [Int32: (ppid: Int32, name: String)]) -> Bool {
+    var cur = parentOf[pid]?.ppid ?? 1
+    var hops = 0
+    while cur > 1, hops < 32, let entry = parentOf[cur] {
+        if entry.name == "claude" { return true }
+        cur = entry.ppid
+        hops += 1
+    }
+    return processEnvironment(pid: pid).contains {
+        $0.hasPrefix("CLAUDECODE=") || $0.hasPrefix("CLAUDE_CODE_ENTRYPOINT=")
+    }
+}
+
+/// The environment of a process owned by the same user, read via KERN_PROCARGS2.
+/// Layout: argc (Int32), exec path, padding NULs, argv[argc], then env strings.
+func processEnvironment(pid: Int32) -> [String] {
+    var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
+    var size = 0
+    guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > 4 else { return [] }
+    var buf = [UInt8](repeating: 0, count: size)
+    guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return [] }
+    let argc = buf.withUnsafeBytes { Int($0.load(as: Int32.self)) }
+    let strings = buf[4..<size].split(separator: 0, omittingEmptySubsequences: true)
+        .map { String(decoding: $0, as: UTF8.self) }
+    // strings[0] is the exec path, strings[1...argc] are argv.
+    guard strings.count > argc + 1 else { return [] }
+    return Array(strings[(argc + 1)...])
+}
+
 /// Detect zombie processes:
 /// 1. Orphaned: ppid == 1 with no terminal (classic zombies)
 /// 2. Stale LSPs: language servers running for projects with no open IDE
@@ -961,6 +993,16 @@ func getZombieProcesses() -> [ZombieGroup] {
 
     var detected: [DetectedProc] = []
 
+    // Parent map, so a candidate whose ancestor is a live `claude` is skipped.
+    var parentOf: [Int32: (ppid: Int32, name: String)] = [:]
+    for line in output.components(separatedBy: "\n") {
+        let p = line.trimmingCharacters(in: .whitespaces)
+            .split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
+        guard p.count == 5, let pid = Int32(p[0]), let ppid = Int32(p[1]) else { continue }
+        let exec = String(p[4]).components(separatedBy: " ").first ?? ""
+        parentOf[pid] = (ppid, exec.components(separatedBy: "/").last ?? exec)
+    }
+
     for line in output.components(separatedBy: "\n") {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { continue }
@@ -981,6 +1023,12 @@ func getZombieProcesses() -> [ZombieGroup] {
 
         let mb = rss / 1024
         guard mb >= 5 else { continue }
+
+        // Never touch work that a Claude Code agent started (dev servers,
+        // watchers, background jobs), even after it is reparented to launchd.
+        let isCandidate = (ppid == 1 && tty == "??" && (orphanNames.contains(baseName) || baseName == "node"))
+            || lspNames.contains(baseName) || watcherNames.contains(baseName)
+        if isCandidate && isAgentOwned(pid: pid, parentOf: parentOf) { continue }
 
         // Extract project from args
         var project: String? = nil
