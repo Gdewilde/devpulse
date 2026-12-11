@@ -943,6 +943,42 @@ func processEnvironment(pid: Int32) -> [String] {
 /// 1. Orphaned: ppid == 1 with no terminal (classic zombies)
 /// 2. Stale LSPs: language servers running for projects with no open IDE
 /// 3. Stale watchers: file watchers (fswatch, chokidar, nodemon, esbuild) for closed projects
+/// Pids of the running jobs in the user's launchd domain (`launchctl list`):
+/// LaunchAgents and apps that launchd started and keeps alive.
+func launchdServicePids() -> Set<Int32> {
+    let pipe = Pipe()
+    let proc = Process()
+    proc.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+    proc.arguments = ["list"]
+    proc.standardOutput = pipe
+    proc.standardError = FileHandle.nullDevice
+    do { try proc.run() } catch { return [] }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    proc.waitUntilExit()
+    return parseLaunchctlListPids(String(decoding: data, as: UTF8.self))
+}
+
+/// Parse `launchctl list` ("PID\tStatus\tLabel"); "-" means not running.
+func parseLaunchctlListPids(_ output: String) -> Set<Int32> {
+    var out: Set<Int32> = []
+    for line in output.split(separator: "\n") {
+        guard let first = line.split(separator: "\t").first, let pid = Int32(first), pid > 1 else { continue }
+        out.insert(pid)
+    }
+    return out
+}
+
+/// True when `pid` or one of its ancestors is in `set`.
+func hasAncestor(pid: Int32, in set: Set<Int32>, parentOf: [Int32: (ppid: Int32, name: String)]) -> Bool {
+    var cur = pid
+    for _ in 0..<32 {
+        if set.contains(cur) { return true }
+        guard let p = parentOf[cur]?.ppid, p > 1 else { return false }
+        cur = p
+    }
+    return false
+}
+
 func getZombieProcesses() -> [ZombieGroup] {
     let pipe = Pipe()
     let proc = Process()
@@ -992,6 +1028,7 @@ func getZombieProcesses() -> [ZombieGroup] {
     }
 
     var detected: [DetectedProc] = []
+    let services = launchdServicePids()
 
     // Parent map, so a candidate whose ancestor is a live `claude` is skipped.
     var parentOf: [Int32: (ppid: Int32, name: String)] = [:]
@@ -1029,6 +1066,11 @@ func getZombieProcesses() -> [ZombieGroup] {
         let isCandidate = (ppid == 1 && tty == "??" && (orphanNames.contains(baseName) || baseName == "node"))
             || lspNames.contains(baseName) || watcherNames.contains(baseName)
         if isCandidate && isAgentOwned(pid: pid, parentOf: parentOf) { continue }
+        // Never touch a launchd service (a LaunchAgent with KeepAlive) or its
+        // children. Its parent is launchd, so it looks like an orphan; killing
+        // it only makes launchd start it again. DevPulse killed the
+        // mindcontrol dashboard 8,262 times this way before this check.
+        if isCandidate && hasAncestor(pid: pid, in: services, parentOf: parentOf) { continue }
 
         // Extract project from args
         var project: String? = nil

@@ -447,7 +447,8 @@ enum CLI {
             return 0
         }
 
-        let result = runQuickClean()
+        // Zombies die only with an explicit --kill, as in `devpulse zombies --kill`.
+        let result = runQuickClean(killZombies: flags.contains("--kill"))
         if json {
             let out: [String: Any] = [
                 "freedMB": result.totalFreedMB,
@@ -784,7 +785,7 @@ enum CLI {
           ai [--before-load <MB>]      Ollama + AI memory budget; pre-flight check
                                        add --auto-clean to unload idle models and
                                        kill zombies, then re-evaluate
-          clean [--dry-run]            reclaim DerivedData / docker / dev caches
+          clean [--dry-run] [--kill]   reclaim DerivedData / docker / dev caches (--kill: zombies too)
           watch [--interval SECS]      stream NDJSON ticks (default 15s)
           babysit [--target-free-mb N] [--duration MIN] [--json]
                                        long-run watchdog: auto-cleans when
