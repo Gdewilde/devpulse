@@ -171,7 +171,7 @@ struct OptimizerSettingsTab: View {
                     }
                     .padding(.leading, 20)
 
-                    Toggle("Auto-kill the worst offender at critical pressure", isOn: $prefs.guardrailAutoKill)
+                    Toggle("Offer help at critical pressure (asks before any kill)", isOn: $prefs.guardrailAutoKill)
                         .padding(.leading, 20)
                     if prefs.guardrailAutoKill {
                         Toggle("Pause agent jobs instead of killing them", isOn: $prefs.guardrailPauseAgentJobs)
@@ -183,12 +183,15 @@ struct OptimizerSettingsTab: View {
                             .foregroundStyle(.tertiary)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 40)
-                        Text("⚠️ Destructive. At critical pressure DevPulse force-quits the largest memory hog to prevent a freeze — this can lose unsaved work. System processes are never killed; editors and terminals are killed only as a last resort, when one of them is itself the runaway and nothing safer would help.")
+                        Text("At critical pressure DevPulse finds the cause and asks you what to do. It offers to restart a bloated system daemon (fseventsd, Spotlight) or to quit an app large enough to help (at least 5% of RAM). It never kills without your yes; no answer in 2 minutes means it does nothing. Agent jobs are paused, not killed.")
                             .font(.system(size: 11))
                             .foregroundStyle(.orange)
                             .fixedSize(horizontal: false, vertical: true)
                             .padding(.leading, 20)
                     }
+
+                    RestartHelperRow()
+                        .padding(.leading, 20)
 
                     // Protected apps the guardrail must never kill.
                     Text("Never kill these, even as a last resort (in addition to system processes):")
@@ -227,7 +230,7 @@ struct OptimizerSettingsTab: View {
             }
 
             SettingsGroup(title: "Zombies") {
-                Toggle("Auto-kill zombie processes", isOn: $prefs.autoKillZombies)
+                Toggle("Ask to kill zombie processes", isOn: $prefs.autoKillZombies)
                 if prefs.autoKillZombies {
                     HStack {
                         Text("Kill after idle for")
@@ -737,5 +740,41 @@ struct FlowLayout: Layout {
         }
 
         return (CGSize(width: maxX, height: y + rowHeight), positions)
+    }
+}
+
+/// Install or remove the approve-once restart helper (a sudoers rule that
+/// allows only `killall fseventsd`, `mds` and `mds_stores`).
+private struct RestartHelperRow: View {
+    @State private var installed = DaemonRestartHelper.isInstalled
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(installed
+                     ? "Restart helper installed: no password to restart fseventsd or Spotlight"
+                     : "Restart helper not installed: each daemon restart asks for your password")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button(installed ? "Remove" : "Install…") {
+                    busy = true
+                    let wasInstalled = installed
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        _ = wasInstalled ? DaemonRestartHelper.uninstall() : DaemonRestartHelper.install()
+                        DispatchQueue.main.async {
+                            installed = DaemonRestartHelper.isInstalled
+                            busy = false
+                        }
+                    }
+                }
+                .disabled(busy)
+            }
+            Text("Install asks for your admin password once. It adds \(DaemonRestartHelper.sudoersPath), which lets your user run only: \(DaemonRestartHelper.commands.joined(separator: ", ")).")
+                .font(.system(size: 10))
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 }

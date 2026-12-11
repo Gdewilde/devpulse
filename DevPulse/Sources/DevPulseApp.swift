@@ -383,6 +383,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         case .forceQuit(let proc):
             popover.performClose(nil)
+            guard UserPrompt.confirm(
+                title: "Force quit \(proc.name)?",
+                message: "\(proc.displayName) uses \(proc.memoryFormatted). Force quit ends it at once: unsaved work in it is lost.",
+                action: "Force Quit"
+            ) else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 for pid in proc.pids { kill(pid, SIGKILL) }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
@@ -416,11 +421,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
 
-        case .killPids(let pids):
+        case .killPids(let pids, let label):
+            guard UserPrompt.confirm(
+                title: "Kill \(label)?",
+                message: "This ends \(pids.count) process\(pids.count == 1 ? "" : "es"). Unsaved work in them is lost.",
+                action: "Kill"
+            ) else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                for pid in pids { kill(pid, SIGTERM) }
-                Thread.sleep(forTimeInterval: 2)
-                for pid in pids { kill(pid, SIGKILL) }
+                terminateThenKill(pids)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
             }
 
@@ -460,9 +468,31 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
         case .quickClean:
+            // Quick Clean also kills zombies: ask about that part first.
+            var killZombies = false
+            let zombies = appState.zombies
+            if !zombies.isEmpty {
+                let count = zombies.reduce(0) { $0 + $1.count }
+                let mb = zombies.reduce(0) { $0 + $1.totalMB }
+                let size = mb >= 1024 ? String(format: "%.1f GB", Double(mb) / 1024) : "\(mb) MB"
+                let alert = NSAlert()
+                alert.messageText = "Also kill \(count) zombie process\(count == 1 ? "" : "es")?"
+                alert.informativeText = "Quick Clean can also kill dev processes with no parent session (\(size)): " +
+                    zombies.map(\.project).joined(separator: ", ") + "."
+                alert.alertStyle = .warning
+                alert.addButton(withTitle: "Clean and Kill Zombies")
+                alert.addButton(withTitle: "Clean Only")
+                alert.addButton(withTitle: "Cancel")
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: killZombies = true
+                case .alertSecondButtonReturn: killZombies = false
+                default: return
+                }
+            }
             appState.isCleaningUp = true
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let result = runQuickClean()
+                let result = runQuickClean(killZombies: killZombies,
+                                           approvedZombiePids: Set(zombies.flatMap(\.pids)))
                 DispatchQueue.main.async {
                     self?.appState.lastCleanupResult = result
                     self?.appState.isCleaningUp = false
@@ -671,7 +701,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
 
-        case .killPort(let pid):
+        case .killPort(let pid, let label):
+            guard UserPrompt.confirm(
+                title: "Kill \(label)?",
+                message: "This ends the process that holds the port (pid \(pid)). Unsaved work in it is lost.",
+                action: "Kill"
+            ) else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 killPortProcess(pid)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.refreshData() }
