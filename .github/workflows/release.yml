@@ -3,6 +3,13 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Dry run on PRs that touch the release path: build, bundle, ad-hoc sign
+  # and DMG. No signing secrets, no notarization, no GitHub Release.
+  pull_request:
+    paths:
+      - '.github/workflows/release.yml'
+      - 'DevPulse/**'
+      - 'VERSION'
 
 jobs:
   build-and-release:
@@ -10,11 +17,47 @@ jobs:
     permissions:
       contents: write
 
+    # A step's `if` cannot read `secrets`, and the step's own `env` block is
+    # not a documented input to that `if`. Compute the gates at job level.
+    # Only booleans live here; the secret values stay in step-level env.
+    env:
+      IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
+      HAS_SIGNING_SECRETS: ${{ secrets.DEVELOPER_ID_CERT_BASE64 != '' && secrets.DEVELOPER_ID_CERT_PASSWORD != '' && secrets.DEVELOPER_ID_IDENTITY != '' }}
+      HAS_NOTARY_SECRETS: ${{ secrets.NOTARY_APPLE_ID != '' && secrets.NOTARY_TEAM_ID != '' && secrets.NOTARY_PASSWORD != '' }}
+
     steps:
       - uses: actions/checkout@v4
 
       - name: Read version
-        run: echo "VERSION=$(cat VERSION | tr -d '[:space:]')" >> $GITHUB_ENV
+        run: echo "VERSION=$(cat VERSION | tr -d '[:space:]')" >> "$GITHUB_ENV"
+
+      # A tag release must be signed and notarized. Stop before the build
+      # instead of shipping an ad-hoc DMG (v1.0.0 to v1.7.0 were ad-hoc).
+      - name: Require signing and notary secrets for tag releases
+        if: env.IS_TAG == 'true'
+        env:
+          S_CERT: ${{ secrets.DEVELOPER_ID_CERT_BASE64 != '' }}
+          S_CERT_PW: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD != '' }}
+          S_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY != '' }}
+          S_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID != '' }}
+          S_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID != '' }}
+          S_NOTARY_PW: ${{ secrets.NOTARY_PASSWORD != '' }}
+        run: |
+          missing=()
+          [[ "$S_CERT" == "true" ]]      || missing+=(DEVELOPER_ID_CERT_BASE64)
+          [[ "$S_CERT_PW" == "true" ]]   || missing+=(DEVELOPER_ID_CERT_PASSWORD)
+          [[ "$S_IDENTITY" == "true" ]]  || missing+=(DEVELOPER_ID_IDENTITY)
+          [[ "$S_APPLE_ID" == "true" ]]  || missing+=(NOTARY_APPLE_ID)
+          [[ "$S_TEAM_ID" == "true" ]]   || missing+=(NOTARY_TEAM_ID)
+          [[ "$S_NOTARY_PW" == "true" ]] || missing+=(NOTARY_PASSWORD)
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing repo secrets: ${missing[*]}"
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION file (${VERSION})"
+            exit 1
+          fi
 
       - name: Build universal binary
         run: |
@@ -28,6 +71,9 @@ jobs:
           mkdir -p "$APP_BUNDLE/Contents/MacOS"
           mkdir -p "$APP_BUNDLE/Contents/Resources"
           cp "DevPulse/.build/apple/Products/Release/DevPulse" "$APP_BUNDLE/Contents/MacOS/"
+          # Same resources as build.sh: icon and model catalog.
+          cp DevPulse/Resources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/"
+          cp DevPulse/Resources/models.json "$APP_BUNDLE/Contents/Resources/"
 
           BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
           cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
@@ -41,45 +87,60 @@ jobs:
               <key>CFBundleVersion</key><string>${VERSION}</string>
               <key>CFBundleShortVersionString</key><string>${VERSION}</string>
               <key>CFBundleExecutable</key><string>DevPulse</string>
+              <key>CFBundleIconFile</key><string>AppIcon</string>
               <key>CFBundlePackageType</key><string>APPL</string>
               <key>LSMinimumSystemVersion</key><string>14.0</string>
               <key>LSUIElement</key><true/>
               <key>NSHighResolutionCapable</key><true/>
+              <key>NSAppleEventsUsageDescription</key><string>DevPulse uses Apple Events to quit apps you choose and to read Chrome tab memory.</string>
               <key>BuildTimestamp</key><string>${BUILD_TIME}</string>
           </dict>
           </plist>
           EOF
+          plutil -lint "$APP_BUNDLE/Contents/Info.plist"
 
       - name: Import signing certificate
-        if: env.DEVELOPER_ID_CERT_BASE64 != ''
+        if: env.IS_TAG == 'true' && env.HAS_SIGNING_SECRETS == 'true'
         env:
           DEVELOPER_ID_CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
           DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
         run: |
-          echo "$DEVELOPER_ID_CERT_BASE64" | base64 --decode > cert.p12
-          security create-keychain -p runner build.keychain
-          security default-keychain -s build.keychain
-          security unlock-keychain -p runner build.keychain
-          security import cert.p12 -k build.keychain -P "$DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k runner build.keychain
-          rm cert.p12
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PW="$(uuidgen)"
+          echo "$DEVELOPER_ID_CERT_BASE64" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PW" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KEYCHAIN" -P "$DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PW" "$KEYCHAIN"
+          # codesign searches the user keychain list, not only the default keychain.
+          OLD_KEYCHAINS=()
+          while IFS= read -r k; do OLD_KEYCHAINS+=("$k"); done < <(security list-keychains -d user | sed -e 's/^ *"//' -e 's/"$//')
+          security list-keychains -d user -s "$KEYCHAIN" "${OLD_KEYCHAINS[@]}"
+          rm "$RUNNER_TEMP/cert.p12"
+          security find-identity -v -p codesigning "$KEYCHAIN"
 
-      - name: Code sign
-        run: |
-          IDENTITY="${DEVELOPER_ID_IDENTITY:--}"
-          if [[ "$IDENTITY" == "-" ]]; then
-            codesign --force --deep --sign - build/DevPulse.app
-          else
-            codesign --force --options runtime --sign "$IDENTITY" --timestamp --deep build/DevPulse.app
-          fi
+      - name: Code sign app
         env:
           DEVELOPER_ID_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+        run: |
+          if [[ "$IS_TAG" == "true" && "$HAS_SIGNING_SECRETS" == "true" ]]; then
+            codesign --force --options runtime --timestamp \
+              --entitlements DevPulse/Resources/DevPulse.entitlements \
+              --sign "$DEVELOPER_ID_IDENTITY" build/DevPulse.app
+          else
+            echo "Dry run: ad-hoc signature"
+            codesign --force --sign - build/DevPulse.app
+          fi
+          codesign --verify --strict --verbose=2 build/DevPulse.app
+          codesign -dvv build/DevPulse.app 2>&1 | grep -E 'Authority|TeamIdentifier|Signature|flags'
 
       - name: Create DMG
         run: |
           brew install create-dmg
           mkdir -p build/dmg-staging
-          cp -r build/DevPulse.app build/dmg-staging/
+          cp -R build/DevPulse.app build/dmg-staging/
+          # create-dmg can exit non-zero after it writes the DMG; check the file below.
           create-dmg \
             --volname "DevPulse ${{ env.VERSION }}" \
             --window-pos 200 120 \
@@ -92,20 +153,40 @@ jobs:
             "build/DevPulse-${{ env.VERSION }}-universal.dmg" \
             build/dmg-staging/ || true
           rm -rf build/dmg-staging
+          test -f "build/DevPulse-${{ env.VERSION }}-universal.dmg"
+
+      - name: Code sign DMG
+        if: env.IS_TAG == 'true' && env.HAS_SIGNING_SECRETS == 'true'
+        env:
+          DEVELOPER_ID_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
+        run: |
+          codesign --force --timestamp --sign "$DEVELOPER_ID_IDENTITY" "build/DevPulse-${{ env.VERSION }}-universal.dmg"
+          codesign --verify --verbose=2 "build/DevPulse-${{ env.VERSION }}-universal.dmg"
 
       - name: Notarize
-        if: env.NOTARY_APPLE_ID != ''
+        if: env.IS_TAG == 'true' && env.HAS_NOTARY_SECRETS == 'true'
         env:
           NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
           NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
           NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
         run: |
-          xcrun notarytool submit "build/DevPulse-${{ env.VERSION }}-universal.dmg" \
+          DMG="build/DevPulse-${{ env.VERSION }}-universal.dmg"
+          xcrun notarytool submit "$DMG" \
             --apple-id "$NOTARY_APPLE_ID" \
             --team-id "$NOTARY_TEAM_ID" \
             --password "$NOTARY_PASSWORD" \
-            --wait
-          xcrun stapler staple "build/DevPulse-${{ env.VERSION }}-universal.dmg"
+            --wait --output-format json | tee notary.json
+          STATUS=$(plutil -extract status raw -o - notary.json)
+          if [[ "$STATUS" != "Accepted" ]]; then
+            ID=$(plutil -extract id raw -o - notary.json)
+            xcrun notarytool log "$ID" \
+              --apple-id "$NOTARY_APPLE_ID" --team-id "$NOTARY_TEAM_ID" --password "$NOTARY_PASSWORD"
+            echo "::error::Notarization status: $STATUS"
+            exit 1
+          fi
+          xcrun stapler staple "$DMG"
+          xcrun stapler validate "$DMG"
+          spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG"
 
       - name: Verify
         run: |
@@ -120,8 +201,10 @@ jobs:
         # without per-version edits to the website.
         run: |
           cp "build/DevPulse-${{ env.VERSION }}-universal.dmg" "build/DevPulse.dmg"
+          shasum -a 256 build/DevPulse-*.dmg build/DevPulse.dmg
 
       - name: Create GitHub Release
+        if: env.IS_TAG == 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: |
