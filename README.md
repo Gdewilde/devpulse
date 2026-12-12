@@ -1,10 +1,17 @@
 # DevPulse
 
-**Website:** [devpulse.sh](https://devpulse.sh) · **Download:** [latest release](https://github.com/Gdewilde/devpulse/releases/latest)
+DevPulse is a Mac menu bar app for developers who run local models (Ollama, LM Studio, llama.cpp, MLX) and coding agents. It shows which project, app or Ollama model uses your RAM and swap, and how much memory you can get back.
 
-The only Mac performance tool that understands your dev workflow.
+**Install:** download the DMG from [the latest release](https://github.com/Gdewilde/devpulse/releases/latest), open it, and drag DevPulse to Applications.
+<!-- When the Homebrew cask exists, replace the Install line above with: brew install --cask devpulse -->
 
-DevPulse lives in your menu bar and tells you what's actually eating your RAM — per-project, per-app, with one-click actions. It knows the difference between Chrome's 59 helper processes and your IDE, detects zombie processes, catches Docker waste, and answers the question every developer asks: **"Do I need a new Mac?"**
+The current release (v1.7.0) is not notarized. On first launch, right-click DevPulse.app and select Open, or use System Settings > Privacy & Security > Open Anyway.
+
+<!-- TODO: screenshot. No image exists in this repo yet. Add the popover under memory pressure here. -->
+
+Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pause/resume and `devpulse budget`.
+
+**Website:** [devpulse.sh](https://devpulse.sh)
 
 ## Features
 
