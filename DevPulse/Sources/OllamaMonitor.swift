@@ -614,19 +614,63 @@ struct AIMemoryBudget {
             : "\(mb) MB"
     }
 
-    /// Max context tokens estimable for a given model's per-token KV cache cost.
-    /// Rough estimate: ~0.5 MB per 1K tokens for 7B models, scales with model size.
-    func maxContextTokens(modelParamB: Int) -> Int {
-        let kvCostPerKTokenMB: Double
-        switch modelParamB {
-        case ...3:   kvCostPerKTokenMB = 0.25
-        case ...8:   kvCostPerKTokenMB = 0.5
-        case ...14:  kvCostPerKTokenMB = 0.75
-        case ...32:  kvCostPerKTokenMB = 1.5
-        case ...70:  kvCostPerKTokenMB = 3.0
-        default:     kvCostPerKTokenMB = 5.0
-        }
+    /// KV cache element type. Ollama uses f16 unless the server runs with
+    /// `OLLAMA_KV_CACHE_TYPE=q8_0` or `q4_0` (needs flash attention).
+    /// Note: that variable lives in the Ollama server's environment, not in
+    /// DevPulse's, so the popover assumes the f16 default.
+    enum KVCacheType {
+        case f16, q8_0, q4_0
 
+        /// Bytes per cached element (approximate for the quantized types).
+        var bytesPerElement: Double {
+            switch self {
+            case .f16:  return 2
+            case .q8_0: return 1
+            case .q4_0: return 0.5
+            }
+        }
+    }
+
+    /// KV cache bytes per token at f16 for a representative model of each size.
+    /// bytes = layers x KV heads x head dim x 2 (K and V) x 2 bytes.
+    /// Sources (config.json: num_hidden_layers, num_key_value_heads, hidden_size / num_attention_heads):
+    /// - <=3B:  Qwen2.5-3B   36 x 2 x 128 x 2 x 2 =  36,864
+    ///   https://huggingface.co/Qwen/Qwen2.5-3B-Instruct/blob/main/config.json
+    /// - <=8B:  Qwen2.5-7B   28 x 4 x 128 x 2 x 2 =  57,344
+    ///   https://huggingface.co/Qwen/Qwen2.5-7B-Instruct/blob/main/config.json
+    /// - <=14B: Qwen2.5-14B  48 x 8 x 128 x 2 x 2 = 196,608
+    ///   https://huggingface.co/Qwen/Qwen2.5-14B-Instruct/blob/main/config.json
+    /// - <=32B: Qwen2.5-32B  64 x 8 x 128 x 2 x 2 = 262,144
+    ///   https://huggingface.co/Qwen/Qwen2.5-32B-Instruct/blob/main/config.json
+    /// - <=72B: Llama 3.3 70B 80 x 8 x 128 x 2 x 2 = 327,680 (Qwen2.5-72B is the same)
+    ///   https://huggingface.co/meta-llama/Llama-3.3-70B-Instruct/blob/main/config.json (gated;
+    ///   public mirror https://huggingface.co/unsloth/Llama-3.3-70B-Instruct/blob/main/config.json)
+    /// - larger: Llama 3.1 405B 126 x 8 x 128 x 2 x 2 = 516,096
+    ///   https://huggingface.co/meta-llama/Llama-3.1-405B-Instruct/blob/main/config.json (gated;
+    ///   public mirror https://huggingface.co/unsloth/Meta-Llama-3.1-405B-Instruct-bnb-4bit/blob/main/config.json)
+    static func kvBytesPerTokenF16(modelParamB: Int) -> Int {
+        let (layers, kvHeads, headDim): (Int, Int, Int)
+        switch modelParamB {
+        case ...3:  (layers, kvHeads, headDim) = (36, 2, 128)
+        case ...8:  (layers, kvHeads, headDim) = (28, 4, 128)
+        case ...14: (layers, kvHeads, headDim) = (48, 8, 128)
+        case ...32: (layers, kvHeads, headDim) = (64, 8, 128)
+        case ...72: (layers, kvHeads, headDim) = (80, 8, 128)
+        default:    (layers, kvHeads, headDim) = (126, 8, 128)
+        }
+        return layers * kvHeads * headDim * 2 * 2
+    }
+
+    /// KV cache cost in MB (1 MB = 1,048,576 bytes) per 1K (1,024) tokens.
+    static func kvCostPerKTokenMB(modelParamB: Int, kvCache: KVCacheType = .f16) -> Double {
+        let perToken = Double(kvBytesPerTokenF16(modelParamB: modelParamB)) / 2 * kvCache.bytesPerElement
+        return perToken * 1024 / 1_048_576
+    }
+
+    /// Max context tokens whose KV cache fits in the free AI memory.
+    /// Counts only the KV cache: the model weights are not subtracted here.
+    func maxContextTokens(modelParamB: Int, kvCache: KVCacheType = .f16) -> Int {
+        let kvCostPerKTokenMB = Self.kvCostPerKTokenMB(modelParamB: modelParamB, kvCache: kvCache)
         let availableMB = Double(availableForAIMB + reclaimableFromIdleMB)
         guard kvCostPerKTokenMB > 0, availableMB > 0 else { return 0 }
         let kTokens = availableMB / kvCostPerKTokenMB
