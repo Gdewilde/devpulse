@@ -14,8 +14,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    # Same runner and default Xcode as release.yml.
-    runs-on: macos-14
+    # Same runner and default Xcode as release.yml on PR #9 (macos-14 is retired).
+    runs-on: macos-15
     timeout-minutes: 30
     defaults:
       run:
