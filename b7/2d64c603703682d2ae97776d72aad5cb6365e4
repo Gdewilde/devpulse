@@ -1,0 +1,19 @@
+.github/workflows/ci.yml
+  s_d111d8f6632e03::t_0ebfb8ebadd729 1-34
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b72d64c603703682d2ae97776d72aad5cb6365e4",
+  "prompts": {},
+  "sessions": {
+    "s_d111d8f6632e03": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a2e1e22f-6303-4260-bd78-c8cd362bd126",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
