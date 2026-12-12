@@ -1,0 +1,25 @@
+DevPulse/Sources/AutoOptimizer.swift
+  s_d111d8f6632e03::t_ded2120ba1df15 49-50,53,61-66
+DevPulse/Sources/Preferences.swift
+  s_d111d8f6632e03::t_04d2a060729b16 120-144,149
+DevPulse/Sources/ProfileSettingsView.swift
+  s_d111d8f6632e03::t_8ced398b8d37be 230
+DevPulse/Tests/AutoKillDefaultsTests.swift
+  s_d111d8f6632e03::t_ed670d90c5f304 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d0963e52129df171a1fe9314488610f677e39228",
+  "prompts": {},
+  "sessions": {
+    "s_d111d8f6632e03": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a2e1e22f-6303-4260-bd78-c8cd362bd126",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
