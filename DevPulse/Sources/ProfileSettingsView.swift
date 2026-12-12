@@ -227,7 +227,7 @@ struct OptimizerSettingsTab: View {
             }
 
             SettingsGroup(title: "Zombies") {
-                Toggle("Auto-kill zombie processes", isOn: $prefs.autoKillZombies)
+                Toggle("Auto-kill zombie processes (stops them without asking)", isOn: $prefs.autoKillZombies)
                 if prefs.autoKillZombies {
                     HStack {
                         Text("Kill after idle for")

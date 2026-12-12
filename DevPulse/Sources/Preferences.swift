@@ -117,32 +117,36 @@ class Preferences: ObservableObject {
 
     // MARK: - Init
 
+    /// Defaults registered at launch. They apply only to keys the user never set.
+    static let registeredDefaults: [String: Any] = [
+        "launchAtLogin": false,
+        "refreshIntervalSec": 5,
+        "showPercentInMenuBar": true,
+        "showSwapInMenuBar": true,
+        "notifyZombies": true,
+        "notifyMemoryPressure": true,
+        "memoryPressureThresholdPct": 90,
+        "notifySwapGrowth": true,
+        "optimizerIntervalMin": 5,
+        "zombieMinAgeMin": 30,
+        "chromeWarnGB": 10.0,
+        // Off by default: DevPulse never kills a process without the user's yes.
+        "autoKillZombies": false,
+        "memoryGuardrailEnabled": true,
+        "procCeilingGB": 0.0,
+        "guardrailAutoKill": false,
+        "guardrailPauseAgentJobs": true,
+        "guardrailPauseInsteadOfKill": false,
+        "guardrailProtectedApps": [String](),
+        "learnSnapshotIntervalMin": 5,
+        "learnExcludedApps": [String](),
+    ]
+
     init() {
         let d = UserDefaults.standard
 
         // Register defaults
-        d.register(defaults: [
-            "launchAtLogin": false,
-            "refreshIntervalSec": 5,
-            "showPercentInMenuBar": true,
-            "showSwapInMenuBar": true,
-            "notifyZombies": true,
-            "notifyMemoryPressure": true,
-            "memoryPressureThresholdPct": 90,
-            "notifySwapGrowth": true,
-            "optimizerIntervalMin": 5,
-            "zombieMinAgeMin": 30,
-            "chromeWarnGB": 10.0,
-            "autoKillZombies": true,
-            "memoryGuardrailEnabled": true,
-            "procCeilingGB": 0.0,
-            "guardrailAutoKill": false,
-            "guardrailPauseAgentJobs": true,
-            "guardrailPauseInsteadOfKill": false,
-            "guardrailProtectedApps": [String](),
-            "learnSnapshotIntervalMin": 5,
-            "learnExcludedApps": [String](),
-        ])
+        d.register(defaults: Self.registeredDefaults)
 
         self.launchAtLogin = d.bool(forKey: "launchAtLogin")
         self.refreshIntervalSec = d.integer(forKey: "refreshIntervalSec")

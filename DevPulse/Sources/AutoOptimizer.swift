@@ -46,15 +46,23 @@ class AutoOptimizer {
     // MARK: - Optimization Cycle
 
     private func runCycle() {
+        // Read the setting on the main thread. The kill runs only when the user turned it on.
+        let killZombiesOn = Self.shouldAutoKillZombies(Preferences.shared)
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
-            self.autoKillZombies()
+            if killZombiesOn { self.autoKillZombies() }
             self.checkIdleServers()
             self.checkChromeMemory()
         }
     }
 
     // MARK: - Auto-Kill Zombies
+
+    /// DevPulse never kills a process without the user's yes: the timer kills
+    /// zombies only when the user turned on "autoKillZombies".
+    static func shouldAutoKillZombies(_ prefs: Preferences) -> Bool {
+        prefs.autoKillZombies
+    }
 
     private func autoKillZombies() {
         let zombies = getZombieProcesses()
