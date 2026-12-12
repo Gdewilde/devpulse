@@ -37,7 +37,7 @@ Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pau
 - Detects orphaned dev processes (node, tsserver, LSPs, build tools)
 - Stale LSP and file watcher detection
 - Per-project zombie grouping with one-click kill
-- Background auto-optimizer kills zombies automatically every 5 minutes
+- Background auto-optimizer (opt-in, off by default): stops zombie processes every 5 minutes without asking, only after you turn it on
 - Desktop notifications for new zombie detections
 
 **"Do I Need a New Mac?"**
@@ -94,7 +94,7 @@ Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pau
 
 **Auto-Optimizer Agent**
 - Background agent runs every 5 minutes
-- Auto-kills zombie processes, notifies about idle servers, warns about Chrome leaks
+- Notifies about zombie processes and idle servers, warns about Chrome leaks; auto-kill of zombies is opt-in and off by default
 - Tracks impact: zombies killed, memory freed, warnings sent
 - Toggle on/off from the popover
 
