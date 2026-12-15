@@ -1,0 +1,28 @@
+DevPulse/Sources/LegacyDefaults.swift
+  s_20e3109fef9dd6::t_ff98f39b4d4c3b 1-42
+  s_20e3109fef9dd6::t_38f10774cf0699 43-50
+DevPulse/Sources/Preferences.swift
+  s_20e3109fef9dd6::t_c4b2c516555d78 121
+DevPulse/Tests/LegacyDefaultsTests.swift
+  s_20e3109fef9dd6::t_4f75afe184f970 1-52
+build.sh
+  s_20e3109fef9dd6::t_36e6e6ec3d8196 74
+install.sh
+  s_20e3109fef9dd6::t_917e57a2050f74 7-10,27-28,81-82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9920b994072debd3ba889d0d22f807622c8eaf5c",
+  "prompts": {},
+  "sessions": {
+    "s_20e3109fef9dd6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7f917019-ef3e-43f2-b8e3-48389d392715",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
