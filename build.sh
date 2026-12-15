@@ -71,7 +71,7 @@ cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
     <key>CFBundleDisplayName</key>
     <string>DevPulse</string>
     <key>CFBundleIdentifier</key>
-    <string>com.gj.devpulse</string>
+    <string>com.devpulse.app</string>
     <key>CFBundleVersion</key>
     <string>${VERSION}</string>
     <key>CFBundleShortVersionString</key>
