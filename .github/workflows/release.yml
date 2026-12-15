@@ -24,6 +24,9 @@ jobs:
       IS_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
       HAS_SIGNING_SECRETS: ${{ secrets.DEVELOPER_ID_CERT_BASE64 != '' && secrets.DEVELOPER_ID_CERT_PASSWORD != '' && secrets.DEVELOPER_ID_IDENTITY != '' }}
       HAS_NOTARY_SECRETS: ${{ secrets.NOTARY_APPLE_ID != '' && secrets.NOTARY_TEAM_ID != '' && secrets.NOTARY_PASSWORD != '' }}
+      # Opt-in only: repository variable RELEASE_UNSIGNED=true lets a tag build
+      # without secrets continue with an ad-hoc signature and no notarization.
+      RELEASE_UNSIGNED: ${{ vars.RELEASE_UNSIGNED == 'true' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -51,8 +54,12 @@ jobs:
           [[ "$S_TEAM_ID" == "true" ]]   || missing+=(NOTARY_TEAM_ID)
           [[ "$S_NOTARY_PW" == "true" ]] || missing+=(NOTARY_PASSWORD)
           if (( ${#missing[@]} )); then
-            echo "::error::Missing repo secrets: ${missing[*]}"
-            exit 1
+            if [[ "$RELEASE_UNSIGNED" == "true" ]]; then
+              echo "::warning title=UNSIGNED RELEASE::RELEASE_UNSIGNED=true. Missing repo secrets: ${missing[*]}. This release is ad-hoc signed or not notarized. Gatekeeper blocks it on first open."
+            else
+              echo "::error::Missing repo secrets: ${missing[*]}"
+              exit 1
+            fi
           fi
           if [[ "${GITHUB_REF_NAME}" != "v${VERSION}" ]]; then
             echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION file (${VERSION})"
