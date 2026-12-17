@@ -1,0 +1,23 @@
+DevPulse/Sources/CLI.swift
+  s_33be232c65d3d9::t_802ae18cf18f0a 297,301-302,553-556,603,637-638,640-643,657-659,748-772,774-775,780-781,784,790,796-800,802,804,807,832-835
+DevPulse/Tests/BabysitKillOptInTests.swift
+  s_33be232c65d3d9::t_c3dc556e98e520 1-38
+README.md
+  s_33be232c65d3d9::t_ac8ff78b6c7a28 254,257
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c32bcb86e25f029e6ccf632909c1b6b19c9b066b",
+  "prompts": {},
+  "sessions": {
+    "s_33be232c65d3d9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "404d8aaa-bbf1-4187-a96a-4fcaf35cf197",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
