@@ -1,0 +1,19 @@
+README.md
+  s_cd360e0524fe37::t_c384ba1d5f1b5a 97-98,107-108,112,167-173,176-180,191-209,212-215,273,276,417
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5566ef8a569f19e59a72eebf14edeffda23d4d02",
+  "prompts": {},
+  "sessions": {
+    "s_cd360e0524fe37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bdc01349-c07a-4287-9d24-d0db08763d58",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
