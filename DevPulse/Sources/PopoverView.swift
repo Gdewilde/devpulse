@@ -218,12 +218,12 @@ struct HeaderSection: View {
     private var guardTitle: String {
         if !prefs.memoryGuardrailEnabled { return "Memory guardrail off" }
         if prefs.guardrailAutoKill {
-            let verb = prefs.guardrailPauseInsteadOfKill ? "auto-pause" : "auto-kill"
+            let verb = prefs.guardrailPauseInsteadOfKill ? "auto-pause" : "ask to kill"
             return guardCritical
                 ? "Guardrail armed — acting on critical pressure"
                 : "Guardrail armed — \(verb) at critical pressure"
         }
-        return "Guardrail: warn only (auto-kill off)"
+        return "Guardrail: warn only"
     }
 
     private var guardDetail: String? {
@@ -236,7 +236,7 @@ struct HeaderSection: View {
         if prefs.guardrailAutoKill, let top = state.processes.first {
             return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
         }
-        return "Tap to arm auto-kill"
+        return "Tap to let DevPulse offer help at critical pressure"
     }
 
     private var pctColor: Color {
@@ -676,7 +676,7 @@ struct OverheadSection: View {
                     icon: "moon.zzz",
                     text: "\(server.project) idle — \(fmtMB(server.totalMB))",
                     actionLabel: "Kill",
-                    action: { onAction(.killPids(server.pids)) }
+                    action: { onAction(.killPids(server.pids, label: "idle \(server.project) servers (\(fmtMB(server.totalMB)))")) }
                 )
             }
         }
@@ -731,7 +731,7 @@ struct ZombieSection: View {
 
             Button {
                 let allPids = state.zombies.flatMap(\.pids)
-                onAction(.killPids(allPids))
+                onAction(.killPids(allPids, label: "\(totalCount) zombie processes (\(fmtMB(totalMB)))"))
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "xmark.circle")
@@ -770,7 +770,7 @@ struct ZombieSection: View {
                         .foregroundStyle(.quaternary)
                         .padding(.trailing, 8)
                     Button {
-                        onAction(.killPids(zombie.pids))
+                        onAction(.killPids(zombie.pids, label: "\(zombie.project) zombies (\(fmtMB(zombie.totalMB)))"))
                     } label: {
                         Text("Kill")
                             .font(.system(size: 10, weight: .medium))
@@ -1222,7 +1222,7 @@ struct PortRow: View {
             Spacer()
             if isHovered {
                 Button {
-                    onAction(.killPort(port.pid))
+                    onAction(.killPort(port.pid, label: "\(port.processName) on port \(port.port)"))
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 11))
@@ -2883,7 +2883,7 @@ struct RoutingPostureRow: View {
 enum AppAction {
     case quit(ProcessInfo_Memory)
     case forceQuit(ProcessInfo_Memory)
-    case killPids([Int32])
+    case killPids([Int32], label: String)
     /// SIGSTOP these pids and their descendants (safety-checked).
     case pauseProcesses([Int32], label: String)
     /// SIGCONT these pids and their descendants.
@@ -2917,7 +2917,7 @@ enum AppAction {
     case ollamaPullModel(String)
     case ollamaCancelPull
     case copyToClipboard(String)
-    case killPort(Int32)
+    case killPort(Int32, label: String)
     case cleanArtifacts([DevArtifact])
     case debugWeeklySummary
     case quitApp

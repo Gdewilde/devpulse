@@ -10,11 +10,12 @@ class AutoOptimizer {
     private let logPath: URL
     private var lastChromeNotification: Date = .distantPast
     private var lastIdleNotification: Date = .distantPast
-    private var killedZombiePids: Set<Int32> = [] // avoid double-killing
+    private var askedZombiePids: Set<Int32> = [] // asked once; never asked again
     weak var appState: AppState?
 
     // Thresholds
-    let zombieMinAgeSec: TimeInterval = 1800  // 30 min before auto-kill
+    let zombieMinAgeSec: TimeInterval = 1800  // 30 min before DevPulse asks
+    let zombiePromptMinMB = 256               // smaller zombie sets: popover only, no dialog
     let chromeWarnGB: Double = 10.0           // Notify when Chrome exceeds
     let chromeNotifyCooldown: TimeInterval = 3600  // 1 hour between Chrome nags
     let idleNotifyCooldown: TimeInterval = 1800    // 30 min between idle nags
@@ -54,55 +55,60 @@ class AutoOptimizer {
         }
     }
 
-    // MARK: - Auto-Kill Zombies
+    // MARK: - Zombies (ask, then kill)
 
+    /// Finds zombie groups and asks before it kills them. A group the user
+    /// said "Not Now" to is not asked about again: its pids go into
+    /// `askedZombiePids`. No answer in 2 minutes means nothing is killed.
     private func autoKillZombies() {
+        guard Preferences.shared.autoKillZombies else { return }
+        guard !UserPrompt.shared.isShowing else { return }
+
         let zombies = getZombieProcesses()
+            .filter { !Set($0.pids).isSubset(of: askedZombiePids) }
         guard !zombies.isEmpty else { return }
 
-        var killed = 0
-        var freedMB = 0
+        let pids = zombies.flatMap(\.pids)
+        askedZombiePids.formUnion(pids)
+        let freedMB = zombies.reduce(0) { $0 + $1.totalMB }
+        // Do not interrupt for small change: the popover lists them with a
+        // Kill button. Ask only when the kill frees real memory.
+        guard freedMB >= zombiePromptMinMB else {
+            log("Zombies: \(pids.count) procs, \(freedMB) MB — below \(zombiePromptMinMB) MB, not asking")
+            return
+        }
+        let freedStr = freedMB >= 1024
+            ? String(format: "%.1f GB", Double(freedMB) / 1024)
+            : "\(freedMB) MB"
+        let list = zombies
+            .map { "• \($0.project): \($0.count) \($0.kind.rawValue) process\($0.count == 1 ? "" : "es")" }
+            .joined(separator: "\n")
 
-        for group in zombies {
-            for pid in group.pids {
-                guard !killedZombiePids.contains(pid) else { continue }
-                // Send SIGTERM first (graceful)
-                kill(pid, SIGTERM)
-                killedZombiePids.insert(pid)
-                killed += 1
+        UserPrompt.shared.ask(
+            title: "Kill \(pids.count) zombie process\(pids.count == 1 ? "" : "es")?",
+            message: "These dev processes have no parent session and use \(freedStr):\n\n\(list)\n\nIf you do not answer in 2 minutes, DevPulse kills nothing.",
+            buttons: ["Kill", "Not Now"]
+        ) { [weak self] choice in
+            guard choice == 0 else {
+                self?.log("Zombies: user did not approve — killed nothing (\(pids.count) procs)")
+                return
             }
-            freedMB += group.totalMB
+            DispatchQueue.global(qos: .utility).async {
+                terminateThenKill(pids, grace: 3)
+                let projects = zombies.map(\.project).joined(separator: ", ")
+                self?.log("Killed \(pids.count) zombie processes (\(freedStr)) from: \(projects) — user approved")
+                DispatchQueue.main.async {
+                    self?.appState?.optimizerStats.zombiesKilled += pids.count
+                    self?.appState?.optimizerStats.memoryFreedMB += freedMB
+                    self?.appState?.optimizerStats.lastAction = "Killed \(pids.count) zombies (\(freedStr))"
+                    self?.appState?.optimizerStats.lastActionTime = Date()
+                }
+            }
         }
 
-        // Force kill after 3 seconds
-        if killed > 0 {
-            Thread.sleep(forTimeInterval: 3)
-            for group in zombies {
-                for pid in group.pids { kill(pid, SIGKILL) }
-            }
-
-            let freedStr = freedMB >= 1024
-                ? String(format: "%.1f GB", Double(freedMB) / 1024)
-                : "\(freedMB) MB"
-            let projects = zombies.map(\.project).joined(separator: ", ")
-
-            log("Killed \(killed) zombie processes (\(freedStr)) from: \(projects)")
-            notify(
-                title: "Cleaned \(killed) zombies",
-                body: "Freed \(freedStr) from orphaned processes (\(projects))"
-            )
-
-            DispatchQueue.main.async { [weak self] in
-                self?.appState?.optimizerStats.zombiesKilled += killed
-                self?.appState?.optimizerStats.memoryFreedMB += freedMB
-                self?.appState?.optimizerStats.lastAction = "Killed \(killed) zombies (\(freedStr))"
-                self?.appState?.optimizerStats.lastActionTime = Date()
-            }
-        }
-
-        // Prune old PIDs from tracking set (they may have been recycled)
-        if killedZombiePids.count > 500 {
-            killedZombiePids = Set(killedZombiePids.suffix(100))
+        // Prune old PIDs from the tracking set (they may have been recycled).
+        if askedZombiePids.count > 500 {
+            askedZombiePids = Set(askedZombiePids.suffix(100))
         }
     }
 
