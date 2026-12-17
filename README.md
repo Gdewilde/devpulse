@@ -251,9 +251,10 @@ inference latency.
 **Long-run watchdog.** `devpulse babysit --target-free-mb 8192 --json`
 runs as a background process during multi-hour workloads. It watches free
 VRAM, battery, and swap; when pressure builds and there's something safe
-to reclaim, it auto-cleans (unloads idle models, kills zombies) and
+to reclaim, it auto-cleans (unloads idle models) and
 emits a `cleanup` NDJSON event your script can checkpoint on. Built for
 the literal "70B model on an 11-hour transatlantic flight" workflow.
+It reports zombie processes but kills them only when you pass `--kill`.
 
 ```bash
 devpulse babysit --duration 660 --target-free-mb 8192 --json > flight.log &
