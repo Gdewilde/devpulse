@@ -78,8 +78,10 @@ class Preferences: ObservableObject {
         didSet { defaults.set(procCeilingGB, forKey: "procCeilingGB") }
     }
 
-    /// Destructive: when on, the guardrail SIGKILLs the largest non-protected
-    /// process at CRITICAL kernel pressure. Off by default — it can lose work.
+    /// When on, at CRITICAL kernel pressure the guardrail pauses agent jobs
+    /// and ASKS before it restarts a daemon or kills an app (see
+    /// PressurePlanner). It never kills without a yes. Key name kept for
+    /// existing installs.
     @Published var guardrailAutoKill: Bool {
         didSet { defaults.set(guardrailAutoKill, forKey: "guardrailAutoKill") }
     }
