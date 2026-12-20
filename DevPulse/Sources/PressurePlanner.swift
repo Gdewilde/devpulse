@@ -87,6 +87,24 @@ enum PressurePlanner {
         return out
     }
 
+    // MARK: Swap room
+
+    /// The least room swap needs to stay safe: free swap plus free space on
+    /// the disk that holds the swap files.
+    static func swapRoomFloorMB(totalRAMMB: Int) -> Int {
+        max(16 * 1024, totalRAMMB / 4)
+    }
+
+    /// True when swap is about to run out. macOS grows swap in files on the
+    /// boot disk, so a full disk stops it. The kernel can still report only
+    /// "warning" pressure at this point, and the next step is the macOS
+    /// "Your system has run out of application memory" dialog.
+    static func swapRoomIsLow(swapUsedMB: Int, swapTotalMB: Int, diskFreeMB: Int, totalRAMMB: Int) -> Bool {
+        guard swapUsedMB >= 4096 else { return false }
+        let room = max(0, swapTotalMB - swapUsedMB) + max(0, diskFreeMB)
+        return room < swapRoomFloorMB(totalRAMMB: totalRAMMB)
+    }
+
     /// Minimum memory a kill must free to be worth the lost work.
     static func minimumReliefMB(totalRAMMB: Int) -> Int {
         max(1024, totalRAMMB / 20)
@@ -141,6 +159,17 @@ enum PressurePlanner {
         }
         return out
     }
+}
+
+/// Free space on the disk that holds the swap files, in MB.
+func swapDiskFreeMB() -> Int? {
+    for path in ["/System/Volumes/VM", "/"] {
+        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),
+           let free = (attrs[.systemFreeSize] as? NSNumber)?.int64Value {
+            return Int(free / 1_048_576)
+        }
+    }
+    return nil
 }
 
 /// The memory footprint of each known daemon, in MB. `ps` RSS is wrong for

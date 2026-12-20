@@ -177,3 +177,27 @@ final class DaemonRestartHelperTests: XCTestCase {
         XCTAssertNil(DaemonRestartHelper.sudoersContent(user: ""))
     }
 }
+
+/// Swap that cannot grow. Numbers from 20 Dec 2026: 64 GB RAM, 64.8 of 66.5 GB
+/// swap used, 8.3 GB free on the disk, kernel pressure only "warning".
+final class SwapRoomTests: XCTestCase {
+    let ram = 64 * 1024
+
+    func testFullSwapOnFullDiskIsLow() {
+        XCTAssertTrue(PressurePlanner.swapRoomIsLow(swapUsedMB: 66_380, swapTotalMB: 68_157, diskFreeMB: 8_500, totalRAMMB: ram))
+    }
+
+    func testFullSwapWithDiskSpaceIsNotLow() {
+        // macOS adds swap files as needed: high used/total alone is normal.
+        XCTAssertFalse(PressurePlanner.swapRoomIsLow(swapUsedMB: 66_380, swapTotalMB: 68_157, diskFreeMB: 200_000, totalRAMMB: ram))
+    }
+
+    func testLittleSwapIsNeverLow() {
+        XCTAssertFalse(PressurePlanner.swapRoomIsLow(swapUsedMB: 2_000, swapTotalMB: 2_048, diskFreeMB: 1_000, totalRAMMB: ram))
+    }
+
+    func testFloorScalesWithRAM() {
+        XCTAssertEqual(PressurePlanner.swapRoomFloorMB(totalRAMMB: 16 * 1024), 16 * 1024)
+        XCTAssertEqual(PressurePlanner.swapRoomFloorMB(totalRAMMB: 128 * 1024), 32 * 1024)
+    }
+}
