@@ -1,0 +1,38 @@
+DevPulse/Sources/PressurePlanner.swift
+  s_9fdbaa527b350b::t_55f7a8c9269820 90-107
+  s_9fdbaa527b350b::t_6d74d7ccbade1d 164-174
+DevPulse/Sources/AgentJobs.swift
+  s_9fdbaa527b350b::t_29ce0ac30dae41 91
+DevPulse/Tests/PressurePlannerTests.swift
+  s_9fdbaa527b350b::t_0d52f6790b6a44 180-203
+DevPulse/Sources/MemoryStats.swift
+  s_9fdbaa527b350b::t_949e201d44be86 83
+DevPulse/Tests/AgentJobsTests.swift
+  s_9fdbaa527b350b::t_0d52f6790b6a44 175-184
+DevPulse/Sources/UserPrompt.swift
+  s_9fdbaa527b350b::t_2d4e2a89671d71 50-51,53
+DevPulse/Sources/MemoryGuardrail.swift
+  s_9fdbaa527b350b::t_a57640b2c13ff8 48-50
+  s_9fdbaa527b350b::t_157457fe82e8dc 331
+  s_9fdbaa527b350b::t_1fdd86fa6066c8 351
+  s_9fdbaa527b350b::t_123e213e415628 401,403,411-412,417-509
+  s_9fdbaa527b350b::t_a2b1068cb26ed2 136,138-142
+  s_9fdbaa527b350b::t_ae17244b67607e 529
+  s_9fdbaa527b350b::t_5e1a595cb2ead3 307
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0e635a85364edc3fa5daa93f373b700568826a33",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
