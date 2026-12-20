@@ -88,7 +88,7 @@ func parsePSTable(_ output: String) -> [PSRow] {
         rows.append(PSRow(
             pid: pid, ppid: ppid, uid: uid, cpuPercent: cpu, rssKB: rss,
             elapsedSec: parseElapsed(String(parts[5])), stat: String(parts[6]),
-            args: String(parts[7])
+            args: parts[7].trimmingCharacters(in: .whitespaces)
         ))
     }
     return rows

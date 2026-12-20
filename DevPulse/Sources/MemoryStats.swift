@@ -80,7 +80,7 @@ struct MemoryStats {
         )
     }
 
-    private static func getSwapUsage() -> (used: Double, total: Double) {
+    static func getSwapUsage() -> (used: Double, total: Double) {
         var swapUsage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
         let result = sysctlbyname("vm.swapusage", &swapUsage, &size, nil, 0)
