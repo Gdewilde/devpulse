@@ -96,6 +96,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         memoryGuardrail.appState = appState
         memoryGuardrail.start()
         diskWatch.appState = appState
+        diskWatch.seed(from: timelineStore.getSnapshots(hours: 6))
         diskWatch.start()
         ChurnWatch.shared.start()
         refreshTimelineChart()

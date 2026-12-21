@@ -252,6 +252,16 @@ final class DiskWatch {
         timer = nil
     }
 
+    /// Fill the trend from the timeline, so that a restart of DevPulse does
+    /// not lose the last hours: the trend needs 1 hour of samples.
+    func seed(from points: [TimelinePoint]) {
+        guard let total = currentDiskStatus()?.totalMB else { return }
+        let samples = points.compactMap { p in p.diskFreeMB.map { (p.timestamp.timeIntervalSince1970, total - $0) } }
+        queue.async { [weak self] in
+            for (t, used) in samples { self?.trend.record(name: "disk", mb: used, at: t) }
+        }
+    }
+
     /// Runs on `queue`.
     private func check() {
         guard let s = currentDiskStatus() else { return }
@@ -305,6 +315,9 @@ final class DiskWatch {
         lines.append("macOS needs free disk space to grow swap. When the disk is full, apps freeze and macOS asks you to quit them.")
         if let h = DiskRules.hoursUntilFull(freeMB: s.freeMB, usedGrowthMBPerHour: growth) {
             lines.append(String(format: "Free space falls about %@ per hour: the disk is full in about %.0f hours.", formatMB(Int(growth ?? 0)), max(1, h)))
+            if let top = ChurnWatch.shared.topChangesLine() {
+                lines.append(top + " One of these folders is the likely cause.")
+            }
         }
         if wins.isEmpty {
             lines.append("DevPulse found no quick wins. Look at large folders in Finder, or run: du -h -d1 ~ | sort -h")
