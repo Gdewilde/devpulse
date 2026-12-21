@@ -104,8 +104,8 @@ struct PopoverView: View {
                 FooterSection(state: state, onAction: onAction)
             }
         }
-        .frame(width: 340)
-        .frame(maxHeight: 580)
+        .frame(width: 360)
+        .frame(maxHeight: 620)
     }
 
     private var hasOverhead: Bool {
@@ -121,61 +121,10 @@ struct HeaderSection: View {
     var onAction: (AppAction) -> Void = { _ in }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Big memory readout
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(Int(state.stats.usedGB))")
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                Text("/ \(Int(state.stats.totalGB)) GB")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Text("\(Int(state.stats.usedPercent))%")
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(pctColor)
-            }
-
-            // Usage bar
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(.quaternary)
-                        .frame(height: 6)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(barGradient)
-                        .frame(width: geo.size.width * CGFloat(min(state.stats.usedPercent, 100) / 100), height: 6)
-                }
-            }
-            .frame(height: 6)
-
-            // Stats chips
-            HStack(spacing: 12) {
-                StatChip(label: "Free", value: fmt(state.stats.freeGB))
-                StatChip(label: "Compressed", value: fmt(state.stats.compressedGB))
-                StatChip(label: "Swap", value: swapText, accent: swapColor)
-                if let disk = state.diskFreeMB {
-                    StatChip(label: state.diskHoursUntilFull.map { $0 < 48 ? "Disk full in \(max(1, Int($0))) h" : "Disk free" } ?? "Disk free",
-                             value: formatMB(disk),
-                             accent: state.diskLevel == .critical ? .red
-                                 : (state.diskLevel == .low || (state.diskHoursUntilFull ?? 99) < 12) ? .orange : nil)
-                }
-                if let gpu = state.gpuMemory {
-                    StatChip(label: "GPU (VRAM)", value: gpu.allocatedFormatted)
-                }
-            }
-            HStack(spacing: 12) {
-                if let ssd = state.ssdHealth, ssd.available {
-                    StatChip(label: "SSD Written", value: ssd.dataWrittenFormatted)
-                }
-                if let gpu = state.gpuMemory {
-                    StatChip(label: "GPU Avail for AI", value: gpu.availableForAIFormatted)
-                }
-                if let b = state.battery {
-                    StatChip(label: batteryLabel(b), value: batteryValue(b), accent: batteryColor(b))
-                }
-            }
-            .padding(.top, 4)
+        VStack(alignment: .leading, spacing: 0) {
+            HeroSection(state: state, onAction: onAction)
+            VitalsGrid(state: state)
+            AICapacityCard(state: state, onAction: onAction)
 
             // Memory Guardrail status — surfaces when under pressure (or after
             // it has acted) so you can see whether auto-kill is armed and what
@@ -188,13 +137,14 @@ struct HeaderSection: View {
                             .foregroundStyle(guardColor)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(guardTitle)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.primary)
                             if let detail = guardDetail {
                                 Text(detail)
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Spacer()
@@ -202,19 +152,17 @@ struct HeaderSection: View {
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity)
-                    .background(guardColor.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(guardColor.opacity(0.12)))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 6)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
     }
 
     // MARK: - Guardrail status
@@ -243,8 +191,8 @@ struct HeaderSection: View {
         if prefs.guardrailAutoKill {
             let verb = prefs.guardrailPauseInsteadOfKill ? "auto-pause" : "ask to kill"
             return guardCritical
-                ? "Guardrail armed — acting on critical pressure"
-                : "Guardrail armed — \(verb) at critical pressure"
+                ? "Guardrail on: acting on critical pressure"
+                : "Guardrail on: \(verb) at critical pressure"
         }
         return "Guardrail: warn only"
     }
@@ -996,7 +944,7 @@ struct AlternativesSection: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    SectionLabel("Lighter Alternatives")
+                    SectionLabel("Lighter alternatives")
                     Spacer()
                     Text("save \(formatMBAlt(totalSavings))")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1284,7 +1232,7 @@ struct DevArtifactSection: View {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 4) {
-                        SectionLabel("Dev Disk Usage")
+                        SectionLabel("Dev disk usage")
                         Spacer()
                         Text(scan.totalFormatted)
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1432,7 +1380,7 @@ struct AIMemorySection: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    SectionLabel("AI Memory")
+                    SectionLabel("AI memory")
                     if let ollama = state.ollamaStatus, ollama.isRunning {
                         Text("\(ollama.loadedModels.count) model\(ollama.loadedModels.count == 1 ? "" : "s")")
                             .font(.system(size: 9))
@@ -1988,7 +1936,7 @@ struct CanIRunSection: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    SectionLabel("Can I Run AI Models?")
+                    SectionLabel("Models you can run")
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 8, weight: .bold))
@@ -2545,12 +2493,10 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.tertiary)
-            .textCase(.uppercase)
-            .tracking(0.5)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.primary)
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.top, 12)
             .padding(.bottom, 4)
     }
 }
@@ -2979,7 +2925,7 @@ struct DiskWatchSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            SectionLabel("Disk Watch")
+            SectionLabel("Disk watch")
             if let w = state.worktreeSummary, w.removable > 0 {
                 HStack(spacing: 8) {
                     Image(systemName: "arrow.triangle.branch")
