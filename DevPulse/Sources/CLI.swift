@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules", "worktrees", "churn", "timeline",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules", "worktrees", "churn", "timeline", "doctor",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -61,6 +61,7 @@ enum CLI {
         case "worktrees":         return runWorktrees(flags: flags, json: json)
         case "churn":             return runChurn(flags: flags, json: json)
         case "timeline":          return runTimeline(flags: flags, json: json)
+        case "doctor":            return runDoctor(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -815,6 +816,9 @@ enum CLI {
                                        deletes only the safe ones (package
                                        caches, Docker build cache, old DerivedData);
                                        add --node-modules for ones idle 30+ days
+          doctor                       one list: memory, swap room, disk and time
+                                       to full, fseventsd, file changes, Docker,
+                                       repeat offenders. Exits 1 when to act
           offenders [--days N]         processes that keep causing memory or
                                        disk trouble, with the usual fix
           worktrees [--clean] [--all]  git worktrees under ~/Apps that are merged
