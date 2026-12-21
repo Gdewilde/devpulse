@@ -1,0 +1,47 @@
+DevPulse/Resources/ChromeExtension/background.js
+  s_667a566a444089::t_4c724ced4afd43 1-114
+DevPulse/Resources/ChromeExtension/manifest.json
+  s_667a566a444089::t_a8add39b00492c 1-10
+DevPulse/Sources/AgentRoom.swift
+  s_667a566a444089::t_c98924c0570515 55,59-60,74-75,98,102-104
+DevPulse/Sources/AppState.swift
+  s_667a566a444089::t_c7ac418e928621 45-46
+DevPulse/Sources/CLI+Chrome.swift
+  s_667a566a444089::t_ac2deaefb11503 1-161
+DevPulse/Sources/CLI.swift
+  s_667a566a444089::t_0893c2ba8aa3df 17,70-72,847-852
+DevPulse/Sources/ChromeBridge.swift
+  s_667a566a444089::t_ba3c055caba8d0 1-500
+DevPulse/Sources/DevPulseApp.swift
+  s_667a566a444089::t_c0bd8ab5457878 13-17,203,225-229,249,255-256,273-274,285,304,505-546
+DevPulse/Sources/HeroSection.swift
+  s_667a566a444089::t_07aacafda02956 233-239,241,535,544,556-557
+DevPulse/Sources/PopoverView.swift
+  s_667a566a444089::t_dc8bb32762769a 293,306,352,544-545,583-592,2891-2894
+DevPulse/Tests/ChromeBridgeTests.swift
+  s_667a566a444089::t_2ad787ef6aa0c5 1-121
+README.md
+  s_667a566a444089::t_f4fc66ba30c500 157-165
+build.sh
+  s_667a566a444089::t_df44df163bf940 63-67
+scripts/test.sh
+  s_667a566a444089::t_34b700d96c3aec 64-65
+scripts/xctest-shim/XCTest.swift
+  s_667a566a444089::t_90cd2ef66e0031 18,34-51,169-174,176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fc5749c02d59141041be33dbe5e7f7d54f5bbef8",
+  "prompts": {},
+  "sessions": {
+    "s_667a566a444089": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9f8163-9747-4478-94fa-72d8cb96012b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
