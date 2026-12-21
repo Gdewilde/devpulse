@@ -700,7 +700,7 @@ struct SessionRows: View {
                 .font(.system(size: 11.5))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help((s.name == nil ? folder : "\(s.name!), in \(folder)") + (s.orcaHandle != nil ? ". Click to show it in Orca" : ". Click to show its app"))
+                .help((s.name == nil ? folder : "\(s.name!), in \(folder)") + (s.orcaHandle != nil ? ". Click to show it in Orca" : ". Click to show it: its Ghostty tab, or its app"))
             if s.orcaHandle != nil {
                 Text("Orca")
                     .font(.system(size: 10.5))
