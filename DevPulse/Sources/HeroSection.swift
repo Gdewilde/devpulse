@@ -220,15 +220,21 @@ struct HeroSection: View {
         switch state.stats.pressureLevel {
         case .critical: return "Pressure critical"
         case .warning: return "Pressure raised"
-        default: return "Pressure normal"
+        default: return swapHigh ? "Pressure normal, swap high" : "Pressure normal"
         }
+    }
+
+    /// macOS can report normal pressure while swap is large. The verdict then
+    /// says "Tight" because of the swap, so the label must say why.
+    private var swapHigh: Bool {
+        state.stats.status != .healthy && state.stats.swapUsedGB >= 1
     }
 
     private var pressureColor: Color {
         switch state.stats.pressureLevel {
         case .critical: return .red
         case .warning: return .orange
-        default: return .secondary
+        default: return swapHigh ? .orange : .secondary
         }
     }
 
@@ -486,7 +492,7 @@ struct AICapacityCard: View {
                             .font(.system(size: 10.5).monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
-                    CapacityBar(used: gpu.recommendedMaxMB - availableMB(gpu), limit: gpu.recommendedMaxMB)
+                    CapacityBar(free: availableMB(gpu), limit: gpu.recommendedMaxMB)
                         .frame(height: 6)
                 }
 
@@ -562,19 +568,20 @@ struct AICapacityCard: View {
     }
 }
 
+/// The colored part is the room that is free for AI, so it matches the title.
 struct CapacityBar: View {
-    let used: Int
+    let free: Int
     let limit: Int
 
     var body: some View {
         GeometryReader { geo in
-            let f = limit > 0 ? min(1, CGFloat(used) / CGFloat(limit)) : 0
+            let f = limit > 0 ? min(1, max(0, CGFloat(free) / CGFloat(limit))) : 0
             ZStack(alignment: .leading) {
                 Capsule().fill(MapPalette.free)
                 Capsule().fill(MapPalette.models.opacity(0.85)).frame(width: max(3, geo.size.width * f))
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("Memory taken for AI work: \(formatMB(used)) of \(formatMB(limit))")
+        .accessibilityLabel("Free for AI: \(formatMB(free)) of \(formatMB(limit))")
     }
 }
