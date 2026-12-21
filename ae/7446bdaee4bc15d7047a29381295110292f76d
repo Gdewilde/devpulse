@@ -1,0 +1,59 @@
+DevPulse/Sources/CLI.swift
+  s_f45024abac5127::t_32f70541df3c81 17,67-69,834-839
+DevPulse/Resources/ChromeExtension/background.js
+  s_0d8633658aef4c::t_8244a4414af5bb 1-114
+DevPulse/Resources/ChromeExtension/manifest.json
+  s_f45024abac5127::t_7685c68543cee1 1-10
+DevPulse/Sources/AgentRoom.swift
+  s_f45024abac5127::t_cfc3817aa40522 55,59-60,74-75,98,102-104
+DevPulse/Sources/AppState.swift
+  s_f45024abac5127::t_53ab487525ecb4 45-46
+DevPulse/Sources/CLI+Chrome.swift
+  s_f45024abac5127::t_5e6583203849a2 1-161
+DevPulse/Sources/ChromeBridge.swift
+  s_0d8633658aef4c::t_1254840a6dbc09 1-500
+DevPulse/Sources/DevPulseApp.swift
+  s_f45024abac5127::t_cb4db943b1c377 13-17,203,225-229,249,255-256,273-274,285,304,505-546
+DevPulse/Sources/HeroSection.swift
+  s_f45024abac5127::t_540646ea2cf6be 233-239,241,535,544,556-557
+DevPulse/Sources/PopoverView.swift
+  s_f45024abac5127::t_e94f74aa3deb5a 293,306,352,544-545,583-592,2891-2894
+DevPulse/Tests/ChromeBridgeTests.swift
+  s_10d5d6e2779693::t_1d837decc7ec52 1-121
+README.md
+  s_f45024abac5127::t_8748ef13bed1a9 154-162
+build.sh
+  s_f45024abac5127::t_17de4cae7ed72a 63-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ae7446bdaee4bc15d7047a29381295110292f76d",
+  "prompts": {},
+  "sessions": {
+    "s_0d8633658aef4c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "470c3876-f45c-4ba5-8209-4f7d2d6d78b7",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    },
+    "s_10d5d6e2779693": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a49ccf17-a107-484e-8656-93ea58e87f0b",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    },
+    "s_f45024abac5127": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "676d42f8-5311-48a4-a5bf-e12288ee21bd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
