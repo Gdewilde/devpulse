@@ -1,0 +1,19 @@
+DevPulse/Sources/PopoverView.swift
+  s_9fdbaa527b350b::t_48900837cf02cf 2989
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "172b0e1a8d5068844ea31c448cd1a33cccb6041d",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
