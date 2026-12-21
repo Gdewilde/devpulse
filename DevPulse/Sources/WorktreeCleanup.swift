@@ -45,6 +45,9 @@ struct WorktreeFacts: Equatable {
     var reflogOnlyCommits = false
     /// The folder is missing and its parent folder too: an offline disk.
     var offline = false
+    /// The worktree path is a symlink: find does not look inside it, and
+    /// git worktree remove deletes the contents of its target.
+    var isSymlink = false
     var detachedUnreachable = false
     /// An ignored file that is not rebuildable and is missing from the main
     /// checkout or differs there (a .env, a local database, notes).
@@ -74,6 +77,7 @@ enum WorktreeRules {
         if f.isMain { return .keep("main checkout") }
         if f.locked { return .keep("locked") }
         if f.offline { return .keep("folder not found, and its parent folder neither (an offline disk?)") }
+        if f.isSymlink { return .keep("the worktree path is a symlink") }
         if f.prunable { return .prune }
         if let m = f.managedBy { return .keep("managed by \(m)") }
         if f.inUse { return .keep("a process works in it") }
@@ -259,6 +263,8 @@ enum WorktreeScanner {
             if fm.isReadableFile(atPath: parent) { f.prunable = true } else { f.offline = true }
         } else {
             f.prunable = e.prunable
+            var st = stat()
+            f.isSymlink = lstat(e.path, &st) == 0 && st.st_mode & S_IFMT == S_IFLNK
         }
         f.managedBy = WorktreeRules.manager(of: e.path)
         let realPath = URL(fileURLWithPath: e.path).resolvingSymlinksInPath().path
@@ -493,21 +499,27 @@ enum WorktreeScanner {
         let errHandle = FileHandle(forWritingAtPath: errURL.path)
         p.standardError = errHandle ?? FileHandle.nullDevice
         defer { try? errHandle?.close(); try? FileManager.default.removeItem(at: errURL) }
-        let inPipe = input.map { _ in Pipe() }
-        if let inPipe { p.standardInput = inPipe }
+        // stdin from a file, not a pipe: when git exits before it reads
+        // all of a pipe, the write gets SIGPIPE and stops the app.
+        var inURL: URL?
+        var inHandle: FileHandle?
+        if let input {
+            let u = FileManager.default.temporaryDirectory.appendingPathComponent("devpulse-git-\(UUID().uuidString).in")
+            guard (try? Data(input.utf8).write(to: u)) != nil, let h = FileHandle(forReadingAtPath: u.path) else { return (-1, "", "") }
+            p.standardInput = h
+            inURL = u
+            inHandle = h
+        }
+        defer {
+            try? inHandle?.close()
+            if let inURL { try? FileManager.default.removeItem(at: inURL) }
+        }
         var env = ProcessInfo.processInfo.environment
         env["GIT_OPTIONAL_LOCKS"] = "0"
         env["GIT_TERMINAL_PROMPT"] = "0"
         p.environment = env
         guard (try? p.run()) != nil else { return (-1, "", "") }
         terminateAfter(p, seconds: timeout)
-        if let inPipe, let input {
-            let w = inPipe.fileHandleForWriting
-            DispatchQueue.global(qos: .utility).async {
-                try? w.write(contentsOf: Data(input.utf8))
-                try? w.close()
-            }
-        }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         let err = (try? String(contentsOf: errURL, encoding: .utf8)) ?? ""
@@ -564,7 +576,15 @@ enum WorktreeCleaner {
         // git worktree remove deletes its own git data: no prune for it.
         // For a folder that is gone (its parent is there), prune only git
         // data older than 3 months, as git gc does.
+        // git worktree prune acts on every missing worktree of the repo: skip
+        // the repo when one of them may be on an offline disk.
+        let fm = FileManager.default
         for repo in report.prunableRepos {
+            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain"], in: repo).out)
+            let offline = entries.contains { e in
+                !fm.fileExists(atPath: e.path) && !fm.isReadableFile(atPath: (e.path as NSString).deletingLastPathComponent)
+            }
+            if offline { continue }
             WorktreeScanner.git(["worktree", "prune", "--expire=3.months.ago"], in: repo)
         }
         WorktreeScanner.invalidateCache()
