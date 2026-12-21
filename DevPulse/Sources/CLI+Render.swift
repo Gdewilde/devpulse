@@ -20,7 +20,9 @@ extension CLI {
         let gpu = getGPUMemoryInfo()
         let ollama = OllamaMonitor().getStatus()
         let procs = getTopProcesses(limit: 8)
-        let jobs = getAgentJobs()
+        let rows = readPSTable()
+        let jobs = getAgentJobs(rows: rows)
+        let sessions = getAgentSessionUsage(rows: rows)
         let models = RAMAdvisor().checkModels()
         let disk = currentDiskStatus()
         let store = TimelineStore()
@@ -39,6 +41,7 @@ extension CLI {
             state.aiMemoryBudget = AIMemoryBudget.calculate(stats: stats, gpu: gpu, ollama: ollama)
             state.processes = procs
             state.agentJobs = jobs
+            state.agentSessions = sessions
             state.modelResults = models
             state.battery = getBatteryStats()
             state.timelineChart = chart

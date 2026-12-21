@@ -69,8 +69,12 @@ enum PressurePlanner {
         let memoryMB: Int
         /// Recent CPU of the whole tree, as `ps` reports it.
         let cpuPercent: Double
-        /// Seconds since the session last wrote its transcript. nil: unknown.
+        /// Seconds since the session last did work. nil: unknown.
         let idleSec: Int?
+        /// The session name Claude Code shows ("File cleanup"). nil: unknown.
+        var name: String? = nil
+        /// Claude Code's own status: "busy", "idle", "shell", "waiting"…
+        var status: String? = nil
     }
 
     /// The group names `getTopProcesses` gives agent CLIs.
