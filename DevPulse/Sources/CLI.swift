@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -58,6 +58,10 @@ enum CLI {
         case "disk":              return runDisk(flags: flags, json: json)
         case "prune":             return runPrune(flags: flags, json: json)
         case "size":              return runSize(flags: flags, json: json)
+        case "quarantine":        return runQuarantine(flags: flags, json: json)
+        case "undo":              return runUndo(flags: flags, json: json)
+        case "agent-files":       return runAgentFiles(flags: flags, json: json)
+        case "show":              return runShow(flags: flags, json: json)
         case "offenders":         return runOffenders(flags: flags, json: json)
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
@@ -828,6 +832,18 @@ enum CLI {
                                        working; --clean runs them and measures
           size <path>…                 what a folder uses, and what deleting it
                                        frees at least (APFS clones counted once)
+          quarantine <path>…           move to ~/.devpulse-quarantine (a rename,
+                                       no copy); deleted after 7 days.
+                     [--list] [--purge [--days N]]
+          undo [id]                    move a quarantine entry back (default:
+                                       the newest)
+          agent-files [--clean] [--old-sessions] [--days N]
+                                       Claude Code temp files, old Codex and
+                                       Grok session logs, large tool databases;
+                                       --clean moves the safe ones to the
+                                       quarantine
+          show <pid|words>             bring an agent session forward: its Orca
+                                       terminal, or the app that started it
           doctor                       one list: memory, swap room, disk and time
                                        to full, fseventsd, file changes, Docker,
                                        repeat offenders. Exits 1 when to act
@@ -874,7 +890,25 @@ enum CLI {
     }
 
     static func versionString() -> String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { return v }
+        // Started through the ~/.local/bin/devpulse symlink: Bundle.main looks
+        // next to the symlink. Read the Info.plist of the real app.
+        if let v = appBundle()?.infoDictionary?["CFBundleShortVersionString"] as? String { return v }
+        return "dev"
+    }
+
+    /// The .app that holds this executable, after symlinks.
+    static func appBundle() -> Bundle? {
+        var size: UInt32 = 0
+        _NSGetExecutablePath(nil, &size)
+        var buf = [CChar](repeating: 0, count: Int(size) + 1)
+        guard _NSGetExecutablePath(&buf, &size) == 0 else { return nil }
+        var url = URL(fileURLWithPath: String(cString: buf)).resolvingSymlinksInPath()
+        while url.path != "/" {
+            if url.pathExtension == "app" { return Bundle(url: url) }
+            url.deleteLastPathComponent()
+        }
+        return nil
     }
 
     static func parseIntFlag(_ flags: [String], name: String) -> Int? {

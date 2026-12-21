@@ -75,6 +75,9 @@ enum PressurePlanner {
         var name: String? = nil
         /// Claude Code's own status: "busy", "idle", "shell", "waiting"…
         var status: String? = nil
+        /// The Orca terminal that runs the session (see SessionLink).
+        var orcaHandle: String? = nil
+        var orcaTitle: String? = nil
     }
 
     /// The group names `getTopProcesses` gives agent CLIs.
