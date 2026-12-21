@@ -52,7 +52,7 @@ final class KVCacheEstimateTests: XCTestCase {
     func testQuantizedKVCacheScales() {
         let b = budget(freeMB: 16_384)
         let f16 = b.maxContextTokens(modelParamB: 70)
-        XCTAssertEqual(b.maxContextTokens(modelParamB: 70, kvCache: .q8_0), f16 * 2, accuracy: 2)
-        XCTAssertEqual(b.maxContextTokens(modelParamB: 70, kvCache: .q4_0), f16 * 4, accuracy: 4)
+        XCTAssertEqual(Double(b.maxContextTokens(modelParamB: 70, kvCache: .q8_0)), Double(f16 * 2), accuracy: 2)
+        XCTAssertEqual(Double(b.maxContextTokens(modelParamB: 70, kvCache: .q4_0)), Double(f16 * 4), accuracy: 4)
     }
 }
