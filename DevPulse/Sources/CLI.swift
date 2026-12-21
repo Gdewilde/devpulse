@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "offenders", "rules", "worktrees", "churn", "timeline", "doctor",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -64,6 +64,9 @@ enum CLI {
         case "churn":             return runChurn(flags: flags, json: json)
         case "timeline":          return runTimeline(flags: flags, json: json)
         case "render-popover":    return runRenderPopover(flags: flags)
+        case "chrome":            return runChrome(flags: flags, json: json)
+        case "tabs":              return runTabs(flags: flags, json: json)
+        case "onetab-import":     return runOneTabImport(flags: flags)
         case "doctor":            return runDoctor(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
@@ -828,6 +831,12 @@ enum CLI {
           doctor                       one list: memory, swap room, disk and time
                                        to full, fseventsd, file changes, Docker,
                                        repeat offenders. Exits 1 when to act
+          chrome setup|status          set up the DevPulse Tabs extension; see
+                                       which Chrome profiles are connected
+          tabs [--suspend] [--hours N] Chrome tabs not used for 2 h; --suspend
+                                       discards them (history stays)
+          onetab-import [FILE]         OneTab "Export URLs" text (clipboard,
+                                       file or stdin) to Chrome bookmarks
           offenders [--days N]         processes that keep causing memory or
                                        disk trouble, with the usual fix
           worktrees [--clean] [--all]  git worktrees under ~/Apps that are merged
