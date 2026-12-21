@@ -1,0 +1,27 @@
+DevPulse/Sources/AgentJobs.swift
+  s_f45024abac5127::t_42a56616f48644 435
+DevPulse/Sources/HeroSection.swift
+  s_f45024abac5127::t_f6e56873b9e485 703
+DevPulse/Sources/PressurePlanner.swift
+  s_f45024abac5127::t_252a87f1af75d0 81-82
+DevPulse/Sources/SessionLink.swift
+  s_f45024abac5127::t_fe4a134ec01fb0 11-15,64-121,123-128,164-170
+DevPulse/Tests/GhosttyLinkTests.swift
+  s_f45024abac5127::t_d50461a83dfea8 1-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "defd609f7d02d98658703df2646463cac6de6b7e",
+  "prompts": {},
+  "sessions": {
+    "s_f45024abac5127": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "676d42f8-5311-48a4-a5bf-e12288ee21bd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
