@@ -21,6 +21,8 @@ struct AgentFind: Equatable {
     let detail: String
     /// What `--clean` moves to the quarantine. Empty for report rows.
     let paths: [String]
+    /// Orca worktrees that `--orca` removes with Orca's own command.
+    var orcaWorktrees: [OrcaWorktree] = []
 }
 
 enum AgentDataRules {
@@ -70,7 +72,35 @@ enum AgentData {
                                  paths: old))
         }
 
-        // 3. Large tool databases: report only. A tool's database is its own.
+        // 3. Orca worktrees that nobody used for 14 days (or archived), and
+        //    Orca scratch folders older than 7 days. Orca owns them: DevPulse
+        //    removes a worktree only with `orca worktree rm`, never rm.
+        let orcaRoot = home + "/orca/workspaces"
+        if FileManager.default.fileExists(atPath: orcaRoot) {
+            let idle = OrcaRules.idleWorktrees(SessionLink.orcaWorktrees(), terminals: SessionLink.orcaTerminals(now: now),
+                                               workingFolders: WorktreeScanner.processWorkingFolders() ?? [],
+                                               root: orcaRoot, now: now)
+            let mb = Int(idle.reduce(Int64(0)) { $0 + FileSizer.measure($1.path).usesBytes } / 1_048_576)
+            if !idle.isEmpty && mb >= 100 {
+                out.append(AgentFind(id: "orca-worktrees", title: "\(idle.count) Orca worktrees idle for \(OrcaRules.idleDays) days or archived",
+                                     sizeMB: mb, tier: .review,
+                                     detail: "No terminal, no process in them. Remove them in Orca, or: devpulse agent-files --orca (it runs orca worktree rm, which refuses uncommitted work; branches stay).",
+                                     paths: [], orcaWorktrees: idle))
+            }
+        }
+        let scratch = home + "/orca/scratch"
+        let oldScratch = ((try? FileManager.default.contentsOfDirectory(atPath: scratch)) ?? [])
+            .map { scratch + "/" + $0 }
+            .filter { p in latestChange(p).map { now.timeIntervalSince($0) > 7 * 86400 } ?? false }
+        let scratchMB = Int(oldScratch.reduce(Int64(0)) { $0 + FileSizer.measure($1).usesBytes } / 1_048_576)
+        if scratchMB >= 100 {
+            out.append(AgentFind(id: "orca-scratch", title: "\(oldScratch.count) Orca scratch folders older than 7 days",
+                                 sizeMB: scratchMB, tier: .report,
+                                 detail: "Task folders of finished agent runs (Grace). Check that no task still needs them, then: devpulse quarantine " + (oldScratch.count == 1 ? oldScratch[0] : "~/orca/scratch/<folder>"),
+                                 paths: []))
+        }
+
+        // 4. Large tool databases: report only. A tool's database is its own.
         let metrics = home + "/.git-ai/internal/metrics-db"
         let mb = FileSizer.measure(metrics).usesMB
         if mb >= AgentDataRules.reportMinMB {

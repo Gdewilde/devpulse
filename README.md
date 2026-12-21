@@ -133,6 +133,9 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - `devpulse agent-files` lists what coding agents leave behind: Claude Code temp files from a crash (`~/.claude.json.tmp.*`), Codex and Grok session logs older than 30 days (Claude Code deletes its own), and large tool databases such as the git-ai usage queue (report only). `--clean` moves the safe items to the quarantine; `--old-sessions` adds the old logs. Credentials, settings, plugins, skills, memory and jobs are never touched
 - The popover's "Clean stale artifacts" now asks first, with the size and the folders, keeps a folder that a running process works in, and writes a log line
 - Agent sessions that run in Orca are linked to their Orca terminal by folder: the popover row shows "Orca", the session name is the tab title, and the terminal's last output counts as activity. Click a session row (or `devpulse show <pid or words>`) to bring it forward: the Orca terminal (`orca terminal switch`), or for other sessions the app that started it (Ghostty, Terminal, VS Code). When two Orca terminals share a folder, DevPulse makes no link
+- `devpulse dupes [path…]` finds identical files of 100 MB or more (same size, same first and last 1 MB, same SHA-256). `--clone` makes each copy an APFS clone of the oldest one: every file stays with its own name, dates, permissions and tags, the space is shared, and an edit to one does not change the other. A copy that changed during the scan, has hard links, is locked or changed in the last 10 minutes is not touched. With no path it looks in Desktop, Downloads, Documents, Movies, Pictures and Music; name a code folder (`devpulse dupes ~/Apps`) to scan it too. It skips node_modules, build folders, app bundles and photo libraries
+- `devpulse agent-files` also lists Orca worktrees that nobody used for 14 days (or archived), with no terminal and no process in them, and Orca scratch folders older than 7 days. `--orca` removes those worktrees with Orca's own `orca worktree rm`, which refuses uncommitted work and keeps the branch; DevPulse never deletes an Orca folder itself
+- Screen capture that never stops: when replayd uses 30% CPU or more in three samples in a row (15 minutes), DevPulse sends one notice (at most every 6 hours) with the likely client, usually a browser tab or extension, and the fix. `devpulse doctor` shows it too
 - `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
 - `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
 - Each 30 minutes DevPulse also measures the size of the busiest folders. The disk prompt, doctor and the popover ("Grows fast") name the folders that grew 1 GB or more in 2 hours. `devpulse churn` lists each measured folder with its growth
@@ -450,6 +453,8 @@ DevPulse/Sources/
   Quarantine.swift         — Move to ~/.devpulse-quarantine, undo, delete after 7 days
   AgentData.swift          — Agent temp files, old session logs, large tool databases
   SessionLink.swift        — Orca terminals for agent sessions; show a session
+  Duplicates.swift         — Identical files; copies become APFS clones
+  ReplayKitWatch.swift     — replayd (screen capture) that keeps running
   OwnerPrune.swift         — Each tool's own cache prune, with a busy check
   DiskFinds.swift          — Cleanup recommendations: leftover folders, large old files, /tmp, tool browsers, Node versions
   WorktreeCleanup.swift    — Finds and removes merged or idle git worktrees

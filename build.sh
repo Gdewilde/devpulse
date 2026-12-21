@@ -111,7 +111,9 @@ fi
 
 # Install locally
 echo "Installing to ${INSTALL_PATH}..."
-killall DevPulse 2>/dev/null || true
+# Quit only the menu bar app: its command line has no arguments. A plain
+# killall would also end CLI runs (devpulse dupes, devpulse watch).
+pkill -fx "${INSTALL_PATH}/Contents/MacOS/DevPulse" 2>/dev/null || true
 sleep 0.5
 rm -rf "$INSTALL_PATH"
 cp -r "$APP_BUNDLE" "$INSTALL_PATH"
