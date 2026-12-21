@@ -220,6 +220,7 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
 
     do {
         try proc.run()
+        killAfter(proc, seconds: 15)
     } catch {
         return []
     }
@@ -359,6 +360,7 @@ func getInactiveDevServers() -> [InactiveServerGroup] {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return [] }
@@ -435,6 +437,7 @@ private func getOpenIDEProjects() -> Set<String> {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return projects }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return projects }
@@ -527,6 +530,7 @@ private func directorySize(_ path: String) -> Int {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return 0 }
+    killAfter(proc, seconds: 600)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return 0 }
@@ -587,6 +591,7 @@ func getChromeStats() -> ChromeStats? {
 
     do {
         try tabScript.run()
+        killAfter(tabScript, seconds: 15)
         let data = tabPipe.fileHandleForReading.readDataToEndOfFile()
         tabScript.waitUntilExit()
         if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -607,6 +612,7 @@ func getChromeStats() -> ChromeStats? {
     psProc.standardError = FileHandle.nullDevice
 
     do { try psProc.run() } catch { return nil }
+    killAfter(psProc, seconds: 15)
     let psData = psPipe.fileHandleForReading.readDataToEndOfFile()
     psProc.waitUntilExit()
     guard let psOutput = String(data: psData, encoding: .utf8) else { return nil }
@@ -702,6 +708,7 @@ func getDockerStats() -> DockerStats? {
     psProc.standardError = FileHandle.nullDevice
 
     do { try psProc.run() } catch { return nil }
+    killAfter(psProc, seconds: 15)
     let psData = psPipe.fileHandleForReading.readDataToEndOfFile()
     psProc.waitUntilExit()
     guard let psOutput = String(data: psData, encoding: .utf8) else { return nil }
@@ -958,6 +965,7 @@ func launchdServicePids() -> Set<Int32> {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     return parseLaunchctlListPids(String(decoding: data, as: UTF8.self))
@@ -993,6 +1001,7 @@ func getZombieProcesses() -> [ZombieGroup] {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return [] }

@@ -179,6 +179,7 @@ enum DaemonRestartHelper {
         p.standardError = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         do { try p.run() } catch { return false }
+        killAfter(p, seconds: 15)
         p.waitUntilExit()
         return p.terminationStatus == 0
     }

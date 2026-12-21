@@ -186,6 +186,7 @@ func daemonFootprintsMB() -> [String: Int] {
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return [] }
+        killAfter(p, seconds: 5)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
@@ -199,6 +200,7 @@ func daemonFootprintsMB() -> [String: Int] {
     top.standardOutput = pipe
     top.standardError = FileHandle.nullDevice
     guard (try? top.run()) != nil else { return [:] }
+    killAfter(top, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     top.waitUntilExit()
     return PressurePlanner.parseDaemonFootprints(String(decoding: data, as: UTF8.self))
