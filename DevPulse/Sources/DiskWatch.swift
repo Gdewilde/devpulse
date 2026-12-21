@@ -327,6 +327,8 @@ final class DiskWatch {
             let item = ChurnTop(group: top.group, count: top.count, kind: ChurnRules.describe(top.group))
             DispatchQueue.main.async { [weak self] in self?.appState?.topChurn = item }
         }
+        let grew = ChurnRules.growth(ChurnWatch.shared.sizesSnapshot(), hours: 2, now: now).first
+        DispatchQueue.main.async { [weak self] in self?.appState?.topGrowth = grew }
         guard now.timeIntervalSince(lastWorktreeScan) >= worktreeScanInterval else { return }
         lastWorktreeScan = now
         let r = WorktreeScanner.cached(maxAge: 600)
