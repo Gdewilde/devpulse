@@ -1,0 +1,55 @@
+DevPulse/Sources/ChurnWatch.swift
+  s_9fdbaa527b350b::t_b506eaa3a37ef2 48-53
+  s_9fdbaa527b350b::t_625a375f67fbc7 1-47,54-87,90-235
+  s_9fdbaa527b350b::t_bb8670122e6c7e 88-89
+DevPulse/Sources/DevPulseApp.swift
+  s_9fdbaa527b350b::t_3d08f8755472aa 821-824,828-836,846,851,854-855
+  s_9fdbaa527b350b::t_b506eaa3a37ef2 100
+  s_9fdbaa527b350b::t_6ad70099d6f938 265-267
+  s_9fdbaa527b350b::t_2d6b9108d05bef 101,825-827
+DevPulse/Sources/AppState.swift
+  s_9fdbaa527b350b::t_3d08f8755472aa 33
+DevPulse/Sources/TopProcesses.swift
+  s_9fdbaa527b350b::t_b506eaa3a37ef2 1155-1160
+DevPulse/Sources/TimelineChart.swift
+  s_9fdbaa527b350b::t_f5c70d98d0e333 195,198-208
+  s_9fdbaa527b350b::t_99e9c8b422f7cc 1-169,191-194,196-197,209-214,216-247,250-270,277-303,306-375
+  s_9fdbaa527b350b::t_0e348e5f63d44e 170-183,189-190,248-249,271-276,304-305
+  s_9fdbaa527b350b::t_3881f9554735f5 184-188,215
+DevPulse/Sources/CLI+Timeline.swift
+  s_9fdbaa527b350b::t_d7d957a09dbbb7 35-36,38
+  s_9fdbaa527b350b::t_3993a1f3b96e1b 1-34,37,39-50
+DevPulse/Sources/MemoryGuardrail.swift
+  s_9fdbaa527b350b::t_b506eaa3a37ef2 410,482,550-551
+  s_9fdbaa527b350b::t_ea481c7b2f6357 423
+DevPulse/Sources/PopoverView.swift
+  s_9fdbaa527b350b::t_3d08f8755472aa 14-25
+DevPulse/Sources/CLI+Churn.swift
+  s_9fdbaa527b350b::t_ea481c7b2f6357 1-21,23,27-28,33,36-69
+  s_9fdbaa527b350b::t_ed176186871b7d 22,24-26,29-32,34-35
+DevPulse/Sources/TimelineStore.swift
+  s_9fdbaa527b350b::t_6ad70099d6f938 15,84-85,92,101-102,160,170,175
+DevPulse/Tests/TimelineChartTests.swift
+  s_9fdbaa527b350b::t_eefbfd6a83a061 1-42
+DevPulse/Sources/CLI.swift
+  s_9fdbaa527b350b::t_3993a1f3b96e1b 17,63,826-828
+  s_9fdbaa527b350b::t_ea481c7b2f6357 62,824-825
+DevPulse/Tests/ChurnWatchTests.swift
+  s_9fdbaa527b350b::t_386bb31e9b7806 1-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8cc6ca39c3994c4b5570aa543fee26ac395cc92f",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
