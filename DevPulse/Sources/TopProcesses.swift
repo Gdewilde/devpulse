@@ -735,6 +735,9 @@ func getDockerStats() -> DockerStats? {
     var containerMemoryMB = 0
     var containerCount = 0
 
+    // When Docker Desktop hangs, `docker stats` never ends. On 21 Dec 2026
+    // DevPulse had 129 of them open, one more every 15 s. So: a 5 s limit,
+    // and after a hang no new call for 5 minutes.
     let dockerPipe = Pipe()
     let dockerProc = Process()
     dockerProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
@@ -743,7 +746,9 @@ func getDockerStats() -> DockerStats? {
     dockerProc.standardError = FileHandle.nullDevice
 
     do {
+        guard DockerStatsGate.mayCall() else { throw CocoaError(.featureUnsupported) }
         try dockerProc.run()
+        killAfter(dockerProc, seconds: 5) { DockerStatsGate.hung() }
         let dockerData = dockerPipe.fileHandleForReading.readDataToEndOfFile()
         dockerProc.waitUntilExit()
 
@@ -1135,4 +1140,34 @@ func getZombieProcesses() -> [ZombieGroup] {
             kind: key.kind
         )
     }.sorted { $0.totalMB > $1.totalMB }
+}
+
+/// Stops `docker stats` calls for a while after one hangs.
+enum DockerStatsGate {
+    private static let lock = NSLock()
+    private static var pauseUntil = Date.distantPast
+
+    static func mayCall() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date() >= pauseUntil
+    }
+
+    static func hung() {
+        lock.lock(); defer { lock.unlock() }
+        pauseUntil = Date().addingTimeInterval(300)
+    }
+}
+
+/// SIGTERM `proc` after `seconds`, and SIGKILL it 2 s later if it still
+/// runs. Calls `onTimeout` when it had to stop it.
+func killAfter(_ proc: Process, seconds: Double, onTimeout: (() -> Void)? = nil) {
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+        guard proc.isRunning else { return }
+        onTimeout?()
+        let pid = proc.processIdentifier
+        proc.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            if proc.isRunning { kill(pid, SIGKILL) }
+        }
+    }
 }

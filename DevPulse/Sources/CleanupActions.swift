@@ -529,9 +529,7 @@ func scanAllCleanups() -> CleanupScanResult {
 
 /// Stop `proc` if it still runs after `seconds`.
 func terminateAfter(_ proc: Process, seconds: Double) {
-    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
-        if proc.isRunning { proc.terminate() }
-    }
+    killAfter(proc, seconds: seconds)
 }
 
 /// Parse Docker size strings like "2.5GB", "500MB", "1.2GB (30%)"
