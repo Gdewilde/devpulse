@@ -230,8 +230,15 @@ struct HeroSection: View {
 
     private var relief: AgentRoom.Relief? {
         let idleModels = (state.ollamaStatus?.idleModels ?? []).map { (name: $0.name, mb: $0.sizeMB) }
+        var idleTabs: (count: Int, mb: Int)? = nil
+        if let tabs = state.chromeTabs {
+            let n = TabSuspend.candidates(tabs).count
+            let live = tabs.filter { !$0.discarded }.count
+            idleTabs = (n, TabSuspend.estimateMB(count: n, liveTabs: live,
+                                                 rendererMB: state.chromeStats?.rendererMemoryMB ?? 0))
+        }
         return AgentRoom.bestRelief(jobs: state.agentJobs.allJobs, sessions: state.agentSessions,
-                                    idleModels: idleModels, totalRAMMB: totalMB)
+                                    idleModels: idleModels, idleTabs: idleTabs, totalRAMMB: totalMB)
     }
 
     private var pressureText: String {
@@ -525,6 +532,7 @@ struct ReliefButton: View {
         case .pauseJob: return "pause.fill"
         case .endSessions: return "stop.fill"
         case .unloadModel: return "eject.fill"
+        case .suspendTabs: return "moon.zzz.fill"
         }
     }
 
@@ -533,6 +541,7 @@ struct ReliefButton: View {
         case .pauseJob: return "Stops the job for now. Resume it from Agent jobs below."
         case .endSessions: return "Ends sessions that did nothing for 10 minutes or more. claude --resume opens them again."
         case .unloadModel: return "Ollama loads the model again on the next request."
+        case .suspendTabs: return "Chrome's own discard for tabs not used for 2 hours. History stays; a click reloads the tab."
         }
     }
 
@@ -544,6 +553,8 @@ struct ReliefButton: View {
             onAction(.endAgentSessions(sessions, idleOnly: true))
         case .unloadModel(let name, _):
             onAction(.ollamaUnloadModel(name))
+        case .suspendTabs:
+            onAction(.suspendIdleTabs)
         }
     }
 }
