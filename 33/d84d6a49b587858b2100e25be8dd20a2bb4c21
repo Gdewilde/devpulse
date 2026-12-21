@@ -1,0 +1,56 @@
+DevPulse/Sources/AgentRoom.swift
+  s_f45024abac5127::t_bc493266f85727 76-82,140-141,144-149
+  s_f45024abac5127::t_49261854533717 160-162,169-170,172
+  s_f45024abac5127::t_87ae2575e4026e 1-52,54-57,59-66,69-75,83-102,104-108,136-139,142,154-159,163-168,171,173-177
+  s_f45024abac5127::t_1afb6d121bb9cb 117,119,127
+  s_667a566a444089::t_ab0658636a8f70 143,150-153
+  s_f45024abac5127::t_fef819b5f59ab5 53,58,67-68,103,109-116,118,120-126,128-135
+DevPulse/Tests/AgentRoomTests.swift
+  s_f45024abac5127::t_fef819b5f59ab5 57,115-142
+  s_f45024abac5127::t_4d0b811338a42b 100-114,143
+  s_f45024abac5127::t_295516028ac84b 1-56,58-77,144
+  s_667a566a444089::t_ab0658636a8f70 78-95,97-99
+  s_f45024abac5127::t_25bf742456c6a0 96
+DevPulse/Sources/AgentJobs.swift
+  s_f45024abac5127::t_49261854533717 414-418,424,428-454
+DevPulse/Sources/HeroSection.swift
+  s_f45024abac5127::t_49261854533717 682-709
+  s_f45024abac5127::t_4d0b811338a42b 194-197,224-229
+  s_f45024abac5127::t_fef819b5f59ab5 543-544,710
+  s_f45024abac5127::t_b4d1d41ac439e6 130-132,147,151,155,178,230-236,495-542,545-550,575-579,615-616,621-624,628,655-681,711-716
+DevPulse/Sources/AppState.swift
+  s_f45024abac5127::t_215f0acc00807d 43-44
+DevPulse/Sources/DevPulseApp.swift
+  s_f45024abac5127::t_215f0acc00807d 203,224-227,238,244,260-261,271,289
+  s_f45024abac5127::t_fef819b5f59ab5 490-512
+DevPulse/Sources/PressurePlanner.swift
+  s_f45024abac5127::t_49261854533717 72,74-77
+DevPulse/Sources/CLI+Render.swift
+  s_f45024abac5127::t_24844e4a9e1dee 23-25,44
+DevPulse/Sources/PopoverView.swift
+  s_f45024abac5127::t_fef819b5f59ab5 2874-2876
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "33d84d6a49b587858b2100e25be8dd20a2bb4c21",
+  "prompts": {},
+  "sessions": {
+    "s_667a566a444089": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9f8163-9747-4478-94fa-72d8cb96012b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    },
+    "s_f45024abac5127": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "676d42f8-5311-48a4-a5bf-e12288ee21bd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
