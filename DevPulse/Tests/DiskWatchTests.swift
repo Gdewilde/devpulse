@@ -83,4 +83,14 @@ final class OffenderRulesTests: XCTestCase {
         XCTAssertEqual(restarted.newRepeatNotices(now: now), [], "the date is kept on disk")
         XCTAssertEqual(restarted.newRepeatNotices(now: now.addingTimeInterval(86400 + 60)), ["fseventsd"])
     }
+
+    func testEarlyNotice() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        XCTAssertTrue(DiskRules.shouldNoticeEarly(level: .ok, hoursUntilFull: 9, lastNotice: nil, now: now))
+        XCTAssertFalse(DiskRules.shouldNoticeEarly(level: .ok, hoursUntilFull: 20, lastNotice: nil, now: now))
+        XCTAssertFalse(DiskRules.shouldNoticeEarly(level: .ok, hoursUntilFull: nil, lastNotice: nil, now: now))
+        XCTAssertFalse(DiskRules.shouldNoticeEarly(level: .low, hoursUntilFull: 5, lastNotice: nil, now: now), "the prompt handles low")
+        XCTAssertFalse(DiskRules.shouldNoticeEarly(level: .ok, hoursUntilFull: 9, lastNotice: now.addingTimeInterval(-3600), now: now))
+        XCTAssertTrue(DiskRules.shouldNoticeEarly(level: .ok, hoursUntilFull: 9, lastNotice: now.addingTimeInterval(-7 * 3600), now: now))
+    }
 }

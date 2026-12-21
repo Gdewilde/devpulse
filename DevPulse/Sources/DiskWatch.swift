@@ -41,6 +41,15 @@ enum DiskRules {
         return Double(freeMB) / g
     }
 
+    /// A notice (no prompt) when the disk is still OK but full within 12
+    /// hours: at most one in 6 hours. On 21 Dec 2026 the disk fell 27 to
+    /// 46 GB per hour for hours, 9 hours from full, and nothing said so.
+    static func shouldNoticeEarly(level: DiskLevel, hoursUntilFull: Double?, lastNotice: Date?, now: Date) -> Bool {
+        guard level == .ok, let h = hoursUntilFull, h < 12 else { return false }
+        guard let last = lastNotice else { return true }
+        return now.timeIntervalSince(last) >= 6 * 3600
+    }
+
     /// The level to act on: a disk that fills within 6 hours is low already.
     static func effectiveLevel(freeMB: Int, totalMB: Int, usedGrowthMBPerHour: Double?) -> DiskLevel {
         let base = level(freeMB: freeMB, totalMB: totalMB)
@@ -293,6 +302,17 @@ final class DiskWatch {
         // 30 minutes at OK: the next drop is a new episode and may prompt
         // at once, also inside the snooze.
         if level == .ok {
+            let key = "diskEarlyNoticeAt"
+            let last = UserDefaults.standard.object(forKey: key) as? Date
+            if DiskRules.shouldNoticeEarly(level: level, hoursUntilFull: hours, lastNotice: last, now: now), let h = hours {
+                UserDefaults.standard.set(now, forKey: key)
+                var body = String(format: "Free space falls about %@ per hour: %@ free, full in about %.0f hours.",
+                                  formatMB(Int(growth ?? 0)), formatMB(s.freeMB), h)
+                if let grew = ChurnWatch.shared.growthLine() { body += " " + grew }
+                body += " See more with: devpulse doctor"
+                appendGuardrailLog("DISK early notice: \(body)")
+                notifyUser(title: "The disk fills fast", body: body)
+            }
             if okSince == nil { okSince = now }
             if let t = okSince, now.timeIntervalSince(t) >= 1800 { promptedLevel = .ok }
             return
