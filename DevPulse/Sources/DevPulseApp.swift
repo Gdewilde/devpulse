@@ -872,6 +872,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.refreshData() }
             }
 
+        case .showAgentSession(let s):
+            SessionLink.show(s)
+
         case .cleanArtifacts(let artifacts):
             let text = devArtifactCleanText(artifacts)
             guard UserPrompt.confirm(title: text.title, message: text.message, action: "Delete") else { return }

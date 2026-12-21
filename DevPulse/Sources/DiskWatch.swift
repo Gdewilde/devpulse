@@ -95,6 +95,7 @@ struct QuickWin {
         case packageCaches, dockerBuildCache, staleDerivedData
         case staleNodeModules, gitWorktrees, localSnapshots, downloads
         case personalFiles, leftoverFolders, staleTmp, toolDownloads, oldNodeVersions, trash
+        case toolPrune
     }
 
     let kind: Kind
@@ -139,6 +140,17 @@ func scanQuickWins() -> [QuickWin] {
         let names = Array(Set(caches.map(\.category))).sorted().joined(separator: ", ")
         wins.append(QuickWin(kind: .packageCaches, title: "Package caches (\(names))", sizeMB: cacheMB,
                              detail: "Safe: they download again when needed.", safe: true, paths: caches.map(\.path)))
+    }
+
+    // Tool caches that the package-cache delete above does not cover. Each
+    // tool runs its own prune (OwnerPrune), so it is in the safe clean too.
+    let prunes = PruneCatalog.tasks(home: home).filter { PruneRules.autoIDs.contains($0.id) }
+        .map { OwnerPrune.plan($0, home: home) }.filter { $0.state == .ready }
+    let pruneMB = prunes.reduce(0) { $0 + ($1.size?.usesMB ?? 0) }
+    if pruneMB >= 500 {
+        wins.append(QuickWin(kind: .toolPrune, title: "Tool caches (\(prunes.map(\.task.title).joined(separator: ", ")))",
+                             sizeMB: pruneMB, detail: "Safe: each tool removes only what it does not use (\(prunes.map(\.task.commandLine).joined(separator: "; "))).",
+                             safe: true, paths: prunes.map(\.task.id)))
     }
 
     let docker = scanDockerCache()
@@ -241,6 +253,13 @@ func cleanSafeQuickWins(_ wins: [QuickWin]) -> [CleanupResult] {
             results.append(purgeDockerBuildCache())
         case .staleDerivedData:
             results.append(cleanDerivedData())
+        case .toolPrune:
+            let tasks = PruneCatalog.tasks().filter { w.paths.contains($0.id) }
+            for t in tasks {
+                let r = OwnerPrune.execute(OwnerPrune.plan(t, measure: false))
+                let freed = r.folderFreedMB ?? max(0, r.diskFreedMB)
+                results.append(CleanupResult(action: t.title, freedMB: freed, detail: r.note, success: r.ran && r.exitCode == 0))
+            }
         default:
             break
         }

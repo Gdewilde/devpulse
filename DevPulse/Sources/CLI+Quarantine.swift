@@ -125,3 +125,44 @@ extension CLI {
         return 0
     }
 }
+
+// MARK: - devpulse show
+
+extension CLI {
+    /// `devpulse show <pid|words>`: show an agent session (Orca terminal or
+    /// its app). Without arguments: list the sessions and where they run.
+    static func runShow(flags: [String], json: Bool) -> Int32 {
+        let sessions = getAgentSessionUsage()
+        let query = flags.filter { !$0.hasPrefix("--") }.joined(separator: " ").lowercased()
+        if query.isEmpty {
+            if json {
+                printJSON(["sessions": sessions.map { s -> [String: Any] in
+                    var d: [String: Any] = ["pid": Int(s.pid), "kind": s.kind, "label": s.label, "memoryMB": s.memoryMB]
+                    if let n = s.name { d["name"] = n }
+                    if let h = s.orcaHandle { d["orcaTerminal"] = h }
+                    if let i = s.idleSec { d["idleSec"] = i }
+                    return d
+                }])
+                return 0
+            }
+            for s in sessions {
+                let where_ = s.orcaHandle != nil ? "Orca: \(s.orcaTitle ?? "")" : (SessionLink.hostApp(of: s.pid)?.localizedName ?? "?")
+                print("  \(s.pid)  \(formatMB(s.memoryMB).padding(toLength: 8, withPad: " ", startingAt: 0))  \(s.name ?? s.label)  (\(where_))")
+            }
+            print("")
+            print("Show one: devpulse show <pid or words from its name>")
+            return 0
+        }
+        let hits = sessions.filter {
+            String($0.pid) == query || ($0.name ?? "").lowercased().contains(query) || $0.label.lowercased().contains(query)
+        }
+        guard hits.count == 1, let s = hits.first else {
+            fputs(hits.isEmpty ? "devpulse: no agent session matches \"\(query)\"\n"
+                               : "devpulse: \(hits.count) sessions match; use the PID: \(hits.map { String($0.pid) }.joined(separator: ", "))\n", stderr)
+            return 1
+        }
+        let did = SessionLink.show(s)
+        if json { printJSON(["pid": Int(s.pid), "shown": did]) } else { print("Showed \(did).") }
+        return 0
+    }
+}
