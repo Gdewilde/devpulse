@@ -124,9 +124,11 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 **Disk, worktrees and repeat offenders** _(v1.8)_
 - Free disk space is memory too: macOS grows swap in files on the boot disk. DevPulse checks free space every 5 minutes, and treats a disk that will be full within 6 hours as low
 - When the disk is low, it lists the quick wins and asks before it deletes anything. The one-click clean takes only items that come back by themselves: package caches, Docker build cache, old DerivedData
-- `devpulse worktrees` finds git worktrees that can go: merged or idle, with all work in commits, not in use, not locked, not made by Orca, and with no ignored files that would be lost: each ignored file must be rebuildable (node_modules, .next, dist, caches) or the same as in the main checkout (a `.env`, a local database, notes). DevPulse checks each worktree again just before it removes it. `--clean` removes them with `git worktree remove` (the branches stay). `--thin-snapshots` also thins the Time Machine local snapshots that still hold the removed files
+- `devpulse worktrees` finds git worktrees that can go: merged or idle, with all work in commits, not in use, not locked, not made by Orca, and with no work that `git worktree remove` would delete without a warning. Git deletes ignored files, and with `status.showUntrackedFiles=no` also untracked files, so DevPulse checks these itself: untracked files, files marked skip-worktree, a worktree nested inside, and each ignored file. An ignored file must be rebuildable (a whole `node_modules`, `.next`, `dist` or cache folder, or a symlink) or the same as in the main checkout (a `.env`, a local database, notes in `tmp/`). DevPulse checks each worktree again just before it removes it. `--clean` removes them with `git worktree remove` (the branches stay). `--thin-snapshots` also thins the Time Machine local snapshots that still hold the removed files
 - `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
 - `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
+- Each 30 minutes DevPulse also measures the size of the busiest folders. The disk prompt, doctor and the popover ("Grows fast") name the folders that grew 1 GB or more in 2 hours. `devpulse churn` lists each measured folder with its growth
+- `devpulse doctor` is one list of what to look at: memory pressure and swap room, disk and time to full (with purgeable space), the folders that grow, fseventsd, file changes, Docker Desktop (does it answer), repeat offenders and rules. Each item is OK, WATCH or ACT with the fix. It exits 1 when an item is ACT
 
 **Learn from answers** _(v1.8)_
 - After you give the same yes 3 times in a row, the prompt offers "Always" (for example "Always restart fseventsd")
@@ -233,9 +235,10 @@ devpulse babysit --target-free-mb 8192 --json    # long-run watchdog
 devpulse jobs                                    # heavy jobs per agent session
 devpulse pause 11193 && devpulse resume all      # SIGSTOP / SIGCONT a job tree
 devpulse budget --cpu 6 --mem 8G --wait          # admission check before heavy work
+devpulse doctor                                  # one list of what to act on
 devpulse disk                                    # free space and quick wins
 devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktrees
-devpulse churn                                   # folders with the most file changes
+devpulse churn                                   # folders with the most file changes, and their sizes
 devpulse offenders                               # processes that keep causing trouble
 devpulse rules                                   # actions DevPulse does without asking
 devpulse timeline --png chart.png                # 24 h chart of memory, swap and disk
@@ -427,7 +430,7 @@ DevPulse/Sources/
   Preferences.swift        — App preferences and settings storage
   DiskWatch.swift          — Free disk space, quick wins, the disk prompt
   WorktreeCleanup.swift    — Finds and removes merged or idle git worktrees
-  ChurnWatch.swift         — File changes per folder, and fseventsd growth
+  ChurnWatch.swift         — File changes and sizes per folder, and fseventsd growth
   OffenderLog.swift        — Repeat offenders and their usual fix
   StandingRules.swift      — "Always" rules learned from your answers
   TimelineChart.swift      — The 24 h chart (Swift Charts)
