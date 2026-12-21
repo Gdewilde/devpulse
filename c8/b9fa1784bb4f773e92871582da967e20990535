@@ -1,0 +1,22 @@
+DevPulse/Sources/CLI+Doctor.swift
+  s_9fdbaa527b350b::t_4c0d701ef8c13d 6-13,79-83
+  s_9fdbaa527b350b::t_34eb51d28aa8b4 73-74,77-78,84-87
+DevPulse/Tests/DoctorTests.swift
+  s_9fdbaa527b350b::t_4c0d701ef8c13d 10-16
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c8b9fa1784bb4f773e92871582da967e20990535",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
