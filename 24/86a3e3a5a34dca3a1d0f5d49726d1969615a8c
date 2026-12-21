@@ -1,0 +1,32 @@
+DevPulse/Sources/PopoverView.swift
+  s_f45024abac5127::t_9b7671e2978207 107-108,124-127,140,144,146-147,155,158-159,162-163,194-195,947,1235,1383,1939,2496-2497,2499,2928
+DevPulse/Sources/TimelineChart.swift
+  s_f45024abac5127::t_349b5c41c842bf 222-223,236-241,245-247,251-260,262-265,268-277,282,291
+  s_f45024abac5127::t_4f2b1b7e0546d0 261
+DevPulse/Sources/DevPulseApp.swift
+  s_f45024abac5127::t_9b7671e2978207 56
+DevPulse/Sources/HeroSection.swift
+  s_f45024abac5127::t_4f2b1b7e0546d0 57,485,489,508-510,512-513,578
+  s_f45024abac5127::t_7ca45d99e326cf 1-56,58-340,342-484,486-488,490-507,511,514-577,579-580
+  s_f45024abac5127::t_60bfd67ac13f3b 341
+DevPulse/Sources/CLI+Render.swift
+  s_f45024abac5127::t_3263bdae3a58b1 1-72
+DevPulse/Sources/CLI.swift
+  s_f45024abac5127::t_59e0ce9f404293 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2486a3e3a5a34dca3a1d0f5d49726d1969615a8c",
+  "prompts": {},
+  "sessions": {
+    "s_f45024abac5127": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "676d42f8-5311-48a4-a5bf-e12288ee21bd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
