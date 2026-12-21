@@ -50,7 +50,7 @@ extension CLI {
                     case .remove(let r):
                         print("    remove  \(short(i.path))  \(formatMB(i.sizeMB ?? 0))  \(r)")
                     case .prune:
-                        print("    prune   \(short(i.path))  \(WorktreeVerdict.pruneReason(i.path))")
+                        print("    stale   \(short(i.path))  \(WorktreeVerdict.pruneReason(i.path)). DevPulse does not prune; check it, then: git worktree prune")
                     case .keep(let r):
                         if showAll { print("    keep    \(short(i.path))  \(r)") }
                     }
@@ -110,7 +110,7 @@ extension WorktreeVerdict {
     /// Why git data is pruned: the folder is gone, or only its .git file.
     static func pruneReason(_ path: String) -> String {
         FileManager.default.fileExists(atPath: path)
-            ? "its .git file is missing (prune removes git's data only; the folder stays)"
+            ? "its .git file is missing"
             : "folder is missing"
     }
 }
