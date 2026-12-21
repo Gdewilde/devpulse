@@ -10,6 +10,11 @@ struct DevPulseEntry {
         // Dual-mode binary: when invoked with a recognized subcommand,
         // dispatch to the CLI and exit before NSApp setup.
         let args = CommandLine.arguments
+        // Chrome starts this binary as the native messaging host of the
+        // DevPulse Tabs extension, with the extension's origin as argument.
+        if ChromeExtension.isHostLaunch(args: args) {
+            exit(ChromeHost.run())
+        }
         if CLI.shouldRun(args: args) {
             exit(CLI.run(args: args))
         }
@@ -195,6 +200,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             var zombies: [ZombieGroup] = []
             var docker: DockerStats?
             var chrome: ChromeStats?
+            var chromeTabs: [ChromeTab]?
             var inactive: [InactiveServerGroup] = []
             var gpu: GPUMemoryInfo?
             var ollama: OllamaStatus?
@@ -216,7 +222,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             run("processes") { let v = getTopProcesses(limit: 8); lock.lock(); procs = v; lock.unlock() }
             run("zombies") { let v = getZombieProcesses(); lock.lock(); zombies = v; lock.unlock() }
             run("docker") { let v = getDockerStats(); lock.lock(); docker = v; lock.unlock() }
-            run("chrome") { let v = getChromeStats(); lock.lock(); chrome = v; lock.unlock() }
+            run("chrome") {
+                let v = getChromeStats()
+                let t = ChromeBridge.hosts().isEmpty ? nil : ChromeBridge.listTabs(timeout: 2)
+                lock.lock(); chrome = v; chromeTabs = t; lock.unlock()
+            }
             run("dev servers") { let v = getInactiveDevServers(); lock.lock(); inactive = v; lock.unlock() }
             run("gpu") { let v = getGPUMemoryInfo(); lock.lock(); gpu = v; lock.unlock() }
             run("ollama") { let v = self.ollamaMonitor.getStatus(); lock.lock(); ollama = v; lock.unlock() }
@@ -236,12 +246,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let (procsNow, zombiesNow, dockerNow, chromeNow, inactiveNow, gpuNow, ollamaNow, jobsNow, pausedNow) =
                 (procs, zombies, docker, chrome, inactive, gpu, ollama, agentJobs, pausedPids)
             let sessionsNow = agentSessions
+            let tabsNow = chromeTabs
             lock.unlock()
 
             DispatchQueue.main.async {
                 self.applyRefresh(finished: finished, procs: procsNow, zombies: zombiesNow, docker: dockerNow,
                                   chrome: chromeNow, inactive: inactiveNow, gpu: gpuNow, ollama: ollamaNow,
-                                  agentJobs: jobsNow, pausedPids: pausedNow, agentSessions: sessionsNow)
+                                  agentJobs: jobsNow, pausedPids: pausedNow, agentSessions: sessionsNow,
+                                  chromeTabs: tabsNow)
                 self.refreshInFlightSince = nil
                 if self.refreshPending {
                     self.refreshPending = false
@@ -258,7 +270,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                               inactive inactiveIn: [InactiveServerGroup], gpu gpuIn: GPUMemoryInfo?,
                               ollama ollamaIn: OllamaStatus?, agentJobs agentJobsIn: AgentJobsReport,
                               pausedPids pausedIn: Set<Int32>,
-                              agentSessions sessionsIn: [PressurePlanner.AgentSessionUsage]) {
+                              agentSessions sessionsIn: [PressurePlanner.AgentSessionUsage],
+                              chromeTabs tabsIn: [ChromeTab]?) {
         let procs = finished.contains("processes") ? procsIn : appState.processes
         let zombies = finished.contains("zombies") ? zombiesIn : appState.zombies
         let docker = finished.contains("docker") ? dockerIn : appState.dockerStats
@@ -269,6 +282,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let agentJobs = finished.contains("agent jobs") ? agentJobsIn : appState.agentJobs
         let pausedPids = finished.contains("agent jobs") ? pausedIn : appState.pausedPids
         let agentSessions = finished.contains("agent jobs") ? sessionsIn : appState.agentSessions
+        let chromeTabs = finished.contains("chrome") ? tabsIn : appState.chromeTabs
         do {
             // electron depends on procs
             let electron = getElectronStats(processes: procs)
@@ -287,6 +301,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if agentJobs != self.appState.agentJobs { self.appState.agentJobs = agentJobs }
                 if pausedPids != self.appState.pausedPids { self.appState.pausedPids = pausedPids }
                 if agentSessions != self.appState.agentSessions { self.appState.agentSessions = agentSessions }
+                if chromeTabs != self.appState.chromeTabs { self.appState.chromeTabs = chromeTabs }
                 self.appState.zombies = zombies
                 self.notifyNewZombies(zombies)
                 self.appState.dockerStats = docker
@@ -485,6 +500,48 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 terminateThenKill(pids)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
+            }
+
+        case .suspendIdleTabs:
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let msg: String
+                if let tabs = ChromeBridge.listTabs() {
+                    let idle = TabSuspend.candidates(tabs)
+                    if idle.isEmpty {
+                        msg = "No idle tabs: every tab was used in the last \(TabSuspend.idleText(TabSuspend.defaultIdleSec))"
+                    } else {
+                        let before = getChromeStats()?.totalMemoryMB ?? 0
+                        let r = ChromeBridge.discard(idle)
+                        Thread.sleep(forTimeInterval: 3)
+                        let after = getChromeStats()?.totalMemoryMB ?? before
+                        msg = "Suspended \(r.done) tabs. Chrome uses \(formatMB(max(0, before - after))) less. History stays; a click reloads a tab."
+                        appendGuardrailLog("Suspended \(r.done) idle Chrome tabs from the popover (\(r.failed) refused)")
+                    }
+                } else {
+                    msg = "Chrome is not connected. Set up tab suspend from the Chrome row."
+                }
+                DispatchQueue.main.async {
+                    self?.appState.pauseMessage = msg
+                    self?.refreshData()
+                }
+            }
+
+        case .setupChromeTabs:
+            popover.performClose(nil)
+            do {
+                try ChromeSetup.install()
+                let dir = ChromeExtension.extensionDir.path
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(dir, forType: .string)
+                if UserPrompt.confirm(
+                    title: "Load the DevPulse Tabs extension",
+                    message: "1. In chrome://extensions, turn on Developer mode (top right).\n2. Click \u{201C}Load unpacked\u{201D}, press Cmd-Shift-G, paste (the folder path is on the clipboard) and click Select.\n\nThe extension has no site access and cannot read pages. It lets DevPulse suspend tabs you do not use, with Chrome\u{2019}s own discard: history stays.",
+                    action: "Open Chrome"
+                ) {
+                    CLI.openExtensionsPage()
+                }
+            } catch {
+                appState.pauseMessage = "Tab suspend setup failed: \(error.localizedDescription)"
             }
 
         case .endAgentSessions(let chosen, let idleOnly):

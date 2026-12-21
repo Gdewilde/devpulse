@@ -290,6 +290,7 @@ struct ProcessSection: View {
                 ProcessRow(
                     proc: proc,
                     chromeStats: proc.name == "Chrome" ? state.chromeStats : nil,
+                    chromeTabs: proc.name == "Chrome" ? state.chromeTabs : nil,
                     isPaused: !state.pausedPids.isDisjoint(with: proc.pids),
                     onAction: onAction
                 )
@@ -302,6 +303,7 @@ struct ProcessSection: View {
 struct ProcessRow: View {
     let proc: ProcessInfo_Memory
     let chromeStats: ChromeStats?
+    var chromeTabs: [ChromeTab]? = nil
     var isPaused: Bool = false
     var onAction: (AppAction) -> Void
     @State private var expanded = false
@@ -347,7 +349,7 @@ struct ProcessRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     // Chrome-specific detail
                     if let chrome = chromeStats {
-                        ChromeDetail(chrome: chrome, onAction: onAction)
+                        ChromeDetail(chrome: chrome, tabs: chromeTabs, onAction: onAction)
                     }
 
                     // Process type breakdown
@@ -539,6 +541,8 @@ struct PausedBadge: View {
 
 struct ChromeDetail: View {
     let chrome: ChromeStats
+    /// From the DevPulse Tabs extension. nil: not connected.
+    var tabs: [ChromeTab]? = nil
     var onAction: (AppAction) -> Void
 
     var body: some View {
@@ -576,6 +580,16 @@ struct ChromeDetail: View {
 
             // Chrome-specific actions
             HStack(spacing: 12) {
+                if let tabs {
+                    let idle = TabSuspend.candidates(tabs).count
+                    if idle > 0 {
+                        Button("Suspend \(idle) idle tabs") { onAction(.suspendIdleTabs) }
+                            .help("Chrome's own discard for tabs not used for 2 hours. History and scroll position stay; a click reloads the tab.")
+                    }
+                } else {
+                    Button("Set up tab suspend") { onAction(.setupChromeTabs) }
+                        .help("Installs the DevPulse Tabs extension. It has no site access and cannot read pages.")
+                }
                 Button("Task Manager") { onAction(.chromeTaskManager) }
                 Button("Memory Saver") { onAction(.chromeMemorySaver) }
             }
@@ -2874,6 +2888,10 @@ enum AppAction {
     /// End these agent sessions after a dialog that names each one.
     /// With idleOnly, a session that works again by then is skipped.
     case endAgentSessions([PressurePlanner.AgentSessionUsage], idleOnly: Bool)
+    /// Discard Chrome tabs not used for 2 h, through the DevPulse Tabs extension.
+    case suspendIdleTabs
+    /// Install the extension files and the native messaging host, then guide "Load unpacked".
+    case setupChromeTabs
     /// SIGSTOP these pids and their descendants (safety-checked).
     case pauseProcesses([Int32], label: String)
     /// SIGCONT these pids and their descendants.

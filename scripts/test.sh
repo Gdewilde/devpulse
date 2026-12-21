@@ -61,7 +61,8 @@ let failed = Set(XCTestRun.failures.map(\.test))
 for f in XCTestRun.failures {
     print("FAIL \(f.test)  \((f.file as NSString).lastPathComponent):\(f.line)  \(f.message)")
 }
-print("\(ran) tests, \(failed.count) failed, \(XCTestRun.failures.count) failed assertions")
+for sk in XCTestRun.skipped { print("SKIP \(sk)") }
+print("\(ran) tests, \(failed.count) failed, \(XCTestRun.failures.count) failed assertions\(XCTestRun.skipped.isEmpty ? "" : ", \(XCTestRun.skipped.count) skipped")")
 exit(failed.isEmpty && ran > 0 ? 0 : 1)
 EOF
 } > "$MAIN"

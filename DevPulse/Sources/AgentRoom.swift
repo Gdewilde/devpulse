@@ -52,10 +52,12 @@ enum AgentRoom {
         case pauseJob(pids: [Int32], label: String, mb: Int)
         case endSessions([Session], mb: Int)
         case unloadModel(name: String, mb: Int)
+        case suspendTabs(count: Int, mb: Int)
 
         var mb: Int {
             switch self {
-            case .pauseJob(_, _, let mb), .endSessions(_, let mb), .unloadModel(_, let mb): return mb
+            case .pauseJob(_, _, let mb), .endSessions(_, let mb), .unloadModel(_, let mb),
+                 .suspendTabs(_, let mb): return mb
             }
         }
 
@@ -69,6 +71,8 @@ enum AgentRoom {
                 return "End \(n) idle agent session\(n == 1 ? "" : "s") to free \(formatMB(mb))"
             case .unloadModel(let name, let mb):
                 return "Unload \(name) to free \(formatMB(mb))"
+            case .suspendTabs(let n, let mb):
+                return "Suspend \(n) idle tab\(n == 1 ? "" : "s") to free about \(formatMB(mb))"
             }
         }
     }
@@ -91,9 +95,13 @@ enum AgentRoom {
         jobs: [AgentJob],
         sessions: [Session],
         idleModels: [(name: String, mb: Int)],
+        idleTabs: (count: Int, mb: Int)? = nil,
         totalRAMMB: Int
     ) -> Relief? {
         var options: [Relief] = []
+        if let t = idleTabs, t.count > 0 {
+            options.append(.suspendTabs(count: t.count, mb: t.mb))
+        }
         if let job = jobs.filter({ !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
             options.append(.pauseJob(pids: job.treePids, label: job.label, mb: job.rssMB))
         }
