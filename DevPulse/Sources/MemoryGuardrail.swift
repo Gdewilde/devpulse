@@ -297,6 +297,13 @@ final class MemoryGuardrail {
             snoozed: Set(snoozed.keys)
         )
         guard !plan.isEmpty else { return false }
+        for rec in plan {
+            if case .restartDaemon(let name, let mb) = rec,
+               runStandingRestart(name: name, memoryMB: mb, reason: "Critical memory pressure.") {
+                lastKill = now
+                return true
+            }
+        }
         lastKill = now
 
         var lines: [String] = []
@@ -344,8 +351,16 @@ final class MemoryGuardrail {
             self?.workQueue.async {
                 guard let self = self else { return }
                 guard let i = choice, i < plan.count else {
+                    if choice != nil {
+                        for case .restartDaemon(let name, _) in plan {
+                            StandingRules.shared.recordAnswer(key: RuleKey.restart(name), yes: false)
+                        }
+                    }
                     self.snooze(names, answered: choice != nil)
                     return
+                }
+                if case .restartDaemon(let name, _) = plan[i] {
+                    StandingRules.shared.recordAnswer(key: RuleKey.restart(name), yes: true)
                 }
                 // Off the work queue: a quit waits up to 10 s, a restart
                 // waits for the password dialog.
@@ -454,32 +469,85 @@ final class MemoryGuardrail {
 
     /// Ask to restart a bloated daemon. Runs on `workQueue`.
     private func askDaemonRestart(name: String, memoryMB: Int, title: String, text: String) {
+        if runStandingRestart(name: name, memoryMB: memoryMB, reason: text) { return }
         guard !UserPrompt.shared.isShowing else { return }
+        let key = RuleKey.restart(name)
+        let offerAlways = StandingRules.shared.shouldOfferAlways(key: key)
         let what = PressurePlanner.daemonRemedies[name]?.what ?? ""
         var parts = [text, what]
         if let s = swapSummary(onlyWhenLow: true) { parts.append(s) }
         if let r = OffenderLog.shared.repeatLine(for: name) { parts.append(r) }
         parts.append("A restart frees this memory before it causes swap and app kills.\(DaemonRestartHelper.isInstalled ? "" : " macOS asks for your password.") launchd starts \(name) again within a minute. Terminals and Claude sessions keep running.")
+        if offerAlways { parts.append(alwaysText(name: name)) }
         parts.append("If you do not answer in 2 minutes, DevPulse asks again in \(Int(snoozeAfterTimeout / 60)) minutes.")
         log("Asked: restart \(name) (\(format(mb: memoryMB)))")
         notify(title: title, body: "DevPulse needs your answer before it acts.")
 
+        var buttons = ["Restart \(name)"]
+        if offerAlways { buttons.append("Always restart \(name)") }
+        buttons.append("Not Now")
         UserPrompt.shared.ask(
             title: title,
             message: parts.joined(separator: "\n\n"),
-            buttons: ["Restart \(name)", "Not Now"]
+            buttons: buttons
         ) { [weak self] choice in
             self?.workQueue.async {
                 guard let self = self else { return }
-                guard choice == 0 else {
+                let always = offerAlways && choice == 1
+                guard choice == 0 || always else {
+                    if choice != nil { StandingRules.shared.recordAnswer(key: key, yes: false) }
                     self.snooze([name], answered: choice != nil)
                     return
                 }
+                StandingRules.shared.recordAnswer(key: key, yes: true)
                 DispatchQueue.global(qos: .userInitiated).async {
+                    if always { self.makeRestartRule(name: name) }
                     self.perform(.restartDaemon(name: name, memoryMB: memoryMB))
                 }
             }
         }
+    }
+
+    // MARK: - Standing rules
+
+    private func alwaysText(name: String) -> String {
+        var s = "You chose to restart \(name) the last \(StandingRuleLogic.yesInARow) times. With \"Always\", DevPulse restarts it without asking and sends you a notice."
+        if !DaemonRestartHelper.isInstalled {
+            s += " macOS asks for your password once, to install the restart helper."
+        }
+        return s
+    }
+
+    /// Install the restart helper when needed, then keep the rule. Blocks.
+    private func makeRestartRule(name: String) {
+        if !DaemonRestartHelper.isInstalled && !DaemonRestartHelper.install() {
+            log("RULE not added: the restart helper was not installed")
+            notify(title: "DevPulse did not add the rule",
+                   body: "The restart helper was not installed, so DevPulse still asks before it restarts \(name).")
+            return
+        }
+        StandingRules.shared.add(key: RuleKey.restart(name), label: "Restart \(name) when it is too large")
+    }
+
+    /// Restart `name` without a prompt when the user made a rule for it.
+    /// Returns true when the rule applies (also inside its cooldown, so that
+    /// no prompt follows). Runs on `workQueue`.
+    private func runStandingRestart(name: String, memoryMB: Int, reason: String) -> Bool {
+        let key = RuleKey.restart(name)
+        guard StandingRules.shared.hasRule(key), DaemonRestartHelper.isInstalled else { return false }
+        guard StandingRules.shared.claimRun(key: key) != nil else { return true }
+        log("RULE: restart \(name) (\(format(mb: memoryMB))) without a prompt — \(reason)")
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self = self else { return }
+            let ok = restartSystemDaemon(name)
+            if ok { OffenderLog.shared.record(name: name, kind: "restarted", mb: memoryMB) }
+            let msg = ok ? "Restarted \(name) (was \(self.format(mb: memoryMB))) by your rule"
+                         : "Your rule could not restart \(name)"
+            self.log("RULE result — \(msg)")
+            self.notify(title: msg, body: "\(reason) Stop this rule with: devpulse rules --remove \(name)")
+            DispatchQueue.main.async { self.appState?.lastGuardrailEvent = msg }
+        }
+        return true
     }
 
     /// After "Not Now", stay quiet about these names for 30 minutes. After no
@@ -577,6 +645,9 @@ private let guardrailLogLock = NSLock()
 /// Append a line to ~/Library/Application Support/DevPulse/guardrail-log.txt.
 /// Shared by the memory guardrail and the disk watch.
 func appendGuardrailLog(_ message: String) {
+    // Tests must not write to the real log.
+    let env = ProcessInfo.processInfo.environment
+    if env["DEVPULSE_NO_LOG"] != nil || env["XCTestConfigurationFilePath"] != nil { return }
     let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         .appendingPathComponent("DevPulse")
     let logPath = dir.appendingPathComponent("guardrail-log.txt")

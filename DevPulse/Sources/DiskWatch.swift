@@ -281,7 +281,24 @@ final class DiskWatch {
         snoozeUntil = now.addingTimeInterval(snoozeAfterTimeout)  // no stacked prompts while scanning
 
         let wins = scanQuickWins()
+        if runStandingClean(status: s, wins: wins) { return }
         ask(status: s, level: level, growth: growth, wins: wins)
+    }
+
+    /// Clean the safe items without a prompt when the user made a rule.
+    /// Returns true when it cleaned. Runs on `queue`.
+    private func runStandingClean(status s: DiskStatus, wins: [QuickWin]) -> Bool {
+        let safe = wins.filter(\.safe)
+        guard !safe.isEmpty, StandingRules.shared.hasRule(RuleKey.diskCleanSafe),
+              StandingRules.shared.claimRun(key: RuleKey.diskCleanSafe) != nil else { return false }
+        let results = cleanSafeQuickWins(safe)
+        let freed = results.reduce(0) { $0 + $1.freedMB }
+        let msg = "Cleaned safe items by your rule: \(formatMB(freed)) freed (\(results.map(\.action).joined(separator: ", ")))"
+        appendGuardrailLog("RULE: disk \(formatMB(s.freeMB)) free — \(msg)")
+        notifyUser(title: "Disk cleanup done", body: "\(msg) Stop this rule with: devpulse rules --remove safe")
+        DispatchQueue.main.async { [weak self] in self?.appState?.lastGuardrailEvent = msg }
+        snoozeUntil = Date().addingTimeInterval(snoozeAfterNoCritical)
+        return true
     }
 
     private func ask(status s: DiskStatus, level: DiskLevel, growth: Double?, wins: [QuickWin]) {
@@ -299,10 +316,15 @@ final class DiskWatch {
         let safeMB = safe.reduce(0) { $0 + ($1.sizeMB ?? 0) }
         let repeatLine = OffenderLog.shared.repeatLine(for: "Disk")
         if let repeatLine { lines.append(repeatLine) }
+        let offerAlways = safeMB > 0 && StandingRules.shared.shouldOfferAlways(key: RuleKey.diskCleanSafe)
+        if offerAlways {
+            lines.append("You chose to clean the safe items the last \(StandingRuleLogic.yesInARow) times. With \"Always\", DevPulse cleans them without asking when the disk is low, and sends you a notice. Safe items are caches that tools fill again.")
+        }
         lines.append("If you do not answer in 2 minutes, DevPulse asks again in \(Int(snoozeAfterTimeout / 60)) minutes.")
 
         var buttons: [String] = []
         if safeMB > 0 { buttons.append("Clean safe items (\(formatMB(safeMB)))") }
+        if offerAlways { buttons.append("Always clean safe items") }
         buttons.append("Not Now")
 
         let title = "Disk almost full: \(formatMB(s.freeMB)) free"
@@ -318,7 +340,13 @@ final class DiskWatch {
                     appendGuardrailLog("Disk: no answer — did nothing")
                     return
                 }
-                if safeMB > 0 && i == 0 {
+                let always = offerAlways && i == 1
+                if safeMB > 0 { StandingRules.shared.recordAnswer(key: RuleKey.diskCleanSafe, yes: i == 0 || always) }
+                if always {
+                    StandingRules.shared.add(key: RuleKey.diskCleanSafe, label: "Clean safe items when the disk is low")
+                    _ = StandingRules.shared.claimRun(key: RuleKey.diskCleanSafe, now: now)
+                }
+                if safeMB > 0 && (i == 0 || always) {
                     let results = cleanSafeQuickWins(safe)
                     let freed = results.reduce(0) { $0 + $1.freedMB }
                     let msg = "Cleaned safe quick wins: \(formatMB(freed)) freed (\(results.map(\.action).joined(separator: ", ")))"

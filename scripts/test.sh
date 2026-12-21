@@ -14,6 +14,7 @@ FILTER="${1:-}"
 
 if [[ -z "${DEVPULSE_SHIM:-}" ]] && xcrun --find xctest &>/dev/null; then
     cd "$SRC"
+    export DEVPULSE_NO_LOG=1
     exec swift test ${FILTER:+--filter "$FILTER"}
 fi
 
@@ -69,4 +70,4 @@ echo "Building the test runner..."
 swiftc -Onone -sdk "$SDK" -I "$OUT" -L "$OUT" -lXCTest -lDevPulse -lsqlite3 \
     "$SRC"/Tests/*.swift "$MAIN" -o "$OUT/run-tests"
 
-"$OUT/run-tests" "$FILTER"
+DEVPULSE_NO_LOG=1 "$OUT/run-tests" "$FILTER"

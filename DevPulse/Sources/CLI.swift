@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -57,6 +57,7 @@ enum CLI {
         case "budget":            return runBudget(flags: flags, json: json)
         case "disk":              return runDisk(flags: flags, json: json)
         case "offenders":         return runOffenders(flags: flags, json: json)
+        case "rules":             return runRules(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -813,6 +814,8 @@ enum CLI {
                                        add --node-modules for ones idle 30+ days
           offenders [--days N]         processes that keep causing memory or
                                        disk trouble, with the usual fix
+          rules [--remove NAME]        actions DevPulse does without asking,
+                                       because you chose "Always" in a prompt
           version                      print version
 
         global flags:
