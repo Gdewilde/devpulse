@@ -303,4 +303,73 @@ final class WorktreeCleanupTests: XCTestCase {
         let r = WorktreeScanner.git(["rev-list", "--stdin"], in: "/nonexistent-devpulse-test", input: input)
         XCTAssertNotEqual(r.status, 0)
     }
+
+    func testPorcelainWithNULs() {
+        let text = "worktree /a\0HEAD 1\0branch refs/heads/main\0\0worktree /b/evil\nlocked\0HEAD 2\0detached\0\0"
+        let e = WorktreeRules.parsePorcelain(text)
+        XCTAssertEqual(e.map(\.path), ["/a", "/b/evil\nlocked"])
+        XCTAssertFalse(e[1].locked, "a newline in a path is not a line")
+        XCTAssertTrue(e[1].detached)
+    }
+
+    func testGenericFolderNamesNeedAManifest() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? fm.removeItem(atPath: root) }
+        try fm.createDirectory(atPath: root + "/web", withIntermediateDirectories: true)
+        XCTAssertFalse(WorktreeScanner.isRebuildable("build/", root: root), "no manifest: hand-made files possible")
+        XCTAssertFalse(WorktreeScanner.isRebuildable("web/dist/", root: root))
+        try "{}".write(toFile: root + "/web/package.json", atomically: true, encoding: .utf8)
+        XCTAssertTrue(WorktreeScanner.isRebuildable("web/dist/", root: root))
+        XCTAssertFalse(WorktreeScanner.isRebuildable(".venv/", root: root), "no pyproject next to it")
+        XCTAssertTrue(WorktreeScanner.isRebuildable("node_modules/", root: root), "a specific name needs no manifest")
+    }
+
+    /// Edits that git status misses: core.trustctime=false with the same
+    /// size and mtime, a GIT_DIR from the caller, a FIFO as .git.
+    func testChangesThatStatHides() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        let main = root.appendingPathComponent("repo").path, wt = root.appendingPathComponent("wt").path
+        try fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        func git(_ args: String..., in dir: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0"] + args
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit()
+        }
+        git("init", "-q", "-b", "main", in: main)
+        try "hello world\n".write(toFile: main + "/README.md", atomically: true, encoding: .utf8)
+        git("add", ".", in: main)
+        git("commit", "-qm", "base", in: main)
+        git("worktree", "add", "-q", wt, "-b", "wt", in: main)
+        XCTAssertFalse(WorktreeScanner.hasContentChanges(wt))
+
+        git("config", "core.trustctime", "false", in: main)
+        let file = wt + "/README.md"
+        let old = Date(timeIntervalSinceNow: -31 * 86400)
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: file)
+        git("update-index", "--refresh", in: wt)
+        Thread.sleep(forTimeInterval: 1.1)
+        let h = FileHandle(forWritingAtPath: file)!
+        try h.write(contentsOf: Data("HELLO WORLD\n".utf8)); try h.close()
+        try fm.setAttributes([.modificationDate: old], ofItemAtPath: file)
+        XCTAssertTrue(WorktreeScanner.hasContentChanges(wt), "same size and mtime, other content")
+
+        setenv("GIT_DIR", main + "/.git", 1)
+        defer { unsetenv("GIT_DIR") }
+        let top = WorktreeScanner.git(["rev-parse", "--show-toplevel"], in: wt).out.trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertEqual((top as NSString).lastPathComponent, "wt", "-C decides, not an inherited GIT_DIR")
+        unsetenv("GIT_DIR")
+
+        try fm.removeItem(atPath: wt + "/.git")
+        XCTAssertEqual(mkfifo(wt + "/.git", 0o600), 0)
+        let start = Date()
+        let e = WorktreeEntry(path: wt)
+        let d = WorktreeScanner.lastActivity(of: e, repo: main)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 5, "no block on a FIFO")
+        XCTAssertLessThan(Date().timeIntervalSince(d), 60, "an odd .git counts as active now")
+    }
 }

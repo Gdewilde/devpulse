@@ -207,8 +207,8 @@ func cleanSafeQuickWins(_ wins: [QuickWin]) -> [CleanupResult] {
 func countGitWorktrees(in root: String) -> [(repo: String, count: Int)] {
     var out: [(String, Int)] = []
     for path in WorktreeScanner.mainRepos(in: root) {
-        let output = runTool("/usr/bin/git", ["-C", path, "worktree", "list", "--porcelain"])
-        let count = output.split(separator: "\n").filter { $0.hasPrefix("worktree ") }.count - 1
+        let output = runTool("/usr/bin/git", ["-C", path, "worktree", "list", "--porcelain", "-z"])
+        let count = output.split(separator: "\0").filter { $0.hasPrefix("worktree ") }.count - 1
         if count > 0 { out.append(((path as NSString).lastPathComponent, count)) }
     }
     return out.sorted { $0.1 > $1.1 }
