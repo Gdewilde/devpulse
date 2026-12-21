@@ -407,6 +407,7 @@ final class MemoryGuardrail {
         let t = now.timeIntervalSince1970
         let procs = getTopProcesses(limit: 15)
         let footprints = daemonFootprintsMB()
+        if let mb = footprints["fseventsd"] { ChurnWatch.shared.noteFseventsd(mb: mb) }
         for p in procs where footprints[p.name] == nil { trend.record(name: p.name, mb: p.memoryMB, at: t) }
         for (name, mb) in footprints { trend.record(name: name, mb: mb, at: t) }
         trend.prune(now: t)
@@ -419,6 +420,7 @@ final class MemoryGuardrail {
             let text = "\(leak.name) uses \(format(mb: leak.currentMB)) and grows about \(format(mb: leak.mbPerHour)) per hour."
             log("LEAK: \(text)")
             OffenderLog.shared.record(name: leak.name, kind: "leak", mb: leak.currentMB)
+            if let c = ChurnWatch.shared.causeLine(for: leak.name) { log("CAUSE \(leak.name): \(c)") }
             DispatchQueue.main.async { [weak self] in self?.appState?.lastGuardrailEvent = "Leak: \(text)" }
 
             if PressurePlanner.daemonRemedies[leak.name] != nil {
@@ -477,6 +479,7 @@ final class MemoryGuardrail {
         var parts = [text, what]
         if let s = swapSummary(onlyWhenLow: true) { parts.append(s) }
         if let r = OffenderLog.shared.repeatLine(for: name) { parts.append(r) }
+        if let c = ChurnWatch.shared.causeLine(for: name) { parts.append(c) }
         parts.append("A restart frees this memory before it causes swap and app kills.\(DaemonRestartHelper.isInstalled ? "" : " macOS asks for your password.") launchd starts \(name) again within a minute. Terminals and Claude sessions keep running.")
         if offerAlways { parts.append(alwaysText(name: name)) }
         parts.append("If you do not answer in 2 minutes, DevPulse asks again in \(Int(snoozeAfterTimeout / 60)) minutes.")
@@ -544,6 +547,8 @@ final class MemoryGuardrail {
             let msg = ok ? "Restarted \(name) (was \(self.format(mb: memoryMB))) by your rule"
                          : "Your rule could not restart \(name)"
             self.log("RULE result — \(msg)")
+            let cause = ChurnWatch.shared.causeLine(for: name).map { " " + $0 } ?? ""
+            self.log("RULE cause —\(cause)")
             self.notify(title: msg, body: "\(reason) Stop this rule with: devpulse rules --remove \(name)")
             DispatchQueue.main.async { self.appState?.lastGuardrailEvent = msg }
         }

@@ -11,6 +11,18 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HeaderSection(state: state, onAction: onAction)
 
+                if let chart = state.timelineChart, chart.points.count >= 2 {
+                    Divider().padding(.horizontal, 16)
+                    Button { onAction(.showTimeline) } label: {
+                        TimelineChartView(data: chart, compact: true)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open the timeline with the list of events")
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+
                 if state.ollamaStatus?.isRunning == true || state.aiMemoryBudget != nil {
                     Divider().padding(.horizontal, 16)
                     AIMemorySection(state: state, onAction: onAction)

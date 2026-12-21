@@ -30,6 +30,7 @@ class AppState: ObservableObject {
     // Disk watch: free space on the data volume (swap lives there too).
     @Published var diskFreeMB: Int? = nil
     @Published var diskLevel: DiskLevel = .ok
+    @Published var timelineChart: TimelineChartData? = nil
 
     // Agent jobs + pause state (v1.8)
     @Published var agentJobs: AgentJobsReport = .empty

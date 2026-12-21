@@ -1152,6 +1152,12 @@ enum DockerStatsGate {
         return Date() >= pauseUntil
     }
 
+    /// True while calls are paused after a hang: Docker Desktop does not answer.
+    static var isPaused: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date() < pauseUntil
+    }
+
     static func hung() {
         lock.lock(); defer { lock.unlock() }
         pauseUntil = Date().addingTimeInterval(300)
