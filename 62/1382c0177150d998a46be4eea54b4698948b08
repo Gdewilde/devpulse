@@ -1,0 +1,33 @@
+DevPulse/Sources/DiskWatch.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 222
+DevPulse/Sources/PortMonitor.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 74,156
+DevPulse/Sources/MemoryStats.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 220
+DevPulse/Sources/TopProcesses.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 223,363,440,533,594,615,711,968,1004
+DevPulse/Sources/AgentJobs.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 381
+DevPulse/Sources/UserPrompt.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 182
+DevPulse/Sources/PressurePlanner.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 189,203
+DevPulse/Sources/CleanupActions.swift
+  s_9fdbaa527b350b::t_9752e6af65a956 212,562
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "621382c0177150d998a46be4eea54b4698948b08",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
