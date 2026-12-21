@@ -40,6 +40,9 @@ extension CLI {
                 "quickWins": wins.map { w -> [String: Any] in
                     var d: [String: Any] = ["kind": w.kind.rawValue, "title": w.title, "detail": w.detail, "safe": w.safe]
                     if let mb = w.sizeMB { d["sizeMB"] = mb }
+                    if !w.items.isEmpty {
+                        d["items"] = w.items.map { ["path": $0.path, "sizeMB": $0.sizeMB, "note": $0.note] }
+                    }
                     return d
                 },
                 "cleaned": results.map { ["action": $0.action, "freedMB": $0.freedMB, "detail": $0.detail] },
@@ -58,6 +61,11 @@ extension CLI {
                 let padded = String(repeating: " ", count: max(0, 9 - size.count)) + size
                 print("  \(w.safe ? "safe" : "    ") \(padded)  \(w.title)")
                 print("                  \(w.detail)")
+                for i in w.items.prefix(10) {
+                    let s = formatMB(i.sizeMB)
+                    print("                  \(String(repeating: " ", count: max(0, 8 - s.count)))\(s)  \(i.path)  (\(i.note))")
+                }
+                if w.items.count > 10 { print("                  and \(w.items.count - 10) more: devpulse disk --json") }
             }
         }
         if clean {
