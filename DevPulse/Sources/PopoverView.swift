@@ -150,8 +150,10 @@ struct HeaderSection: View {
                 StatChip(label: "Compressed", value: fmt(state.stats.compressedGB))
                 StatChip(label: "Swap", value: swapText, accent: swapColor)
                 if let disk = state.diskFreeMB {
-                    StatChip(label: "Disk free", value: formatMB(disk),
-                             accent: state.diskLevel == .critical ? .red : state.diskLevel == .low ? .orange : nil)
+                    StatChip(label: state.diskHoursUntilFull.map { $0 < 48 ? "Disk full in \(max(1, Int($0))) h" : "Disk free" } ?? "Disk free",
+                             value: formatMB(disk),
+                             accent: state.diskLevel == .critical ? .red
+                                 : (state.diskLevel == .low || (state.diskHoursUntilFull ?? 99) < 12) ? .orange : nil)
                 }
                 if let gpu = state.gpuMemory {
                     StatChip(label: "GPU (VRAM)", value: gpu.allocatedFormatted)
