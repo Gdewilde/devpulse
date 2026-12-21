@@ -272,9 +272,11 @@ final class DiskWatch {
         let growth = trend.growthMBPerHour("disk", window: 6 * 3600, now: t)
         let level = DiskRules.effectiveLevel(freeMB: s.freeMB, totalMB: s.totalMB, usedGrowthMBPerHour: growth)
 
+        let hours = DiskRules.hoursUntilFull(freeMB: s.freeMB, usedGrowthMBPerHour: growth)
         DispatchQueue.main.async { [weak self] in
             self?.appState?.diskFreeMB = s.freeMB
             self?.appState?.diskLevel = level
+            self?.appState?.diskHoursUntilFull = hours
         }
 
         defer { lastLevel = level }
