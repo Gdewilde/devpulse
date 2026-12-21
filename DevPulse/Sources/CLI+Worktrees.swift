@@ -9,6 +9,8 @@ extension CLI {
     /// removes them (the flag is the yes). --thin-snapshots also thins the
     /// Time Machine local snapshots, which still hold the removed files.
     static func runWorktrees(flags: [String], json: Bool) -> Int32 {
+        // Line-buffered: output stays when the run is stopped.
+        setvbuf(stdout, nil, _IOLBF, 0)
         let clean = flags.contains("--clean")
         let showAll = flags.contains("--all")
         let thin = flags.contains("--thin-snapshots")

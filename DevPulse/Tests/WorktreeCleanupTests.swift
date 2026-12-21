@@ -493,4 +493,48 @@ final class WorktreeCleanupTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: go))
         XCTAssertFalse(fm.fileExists(atPath: go + ".devpulse-removing"))
     }
+
+    /// Fourth adversarial round: the move aside and back.
+    func testMoveAsideAndBack() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        let main = root.appendingPathComponent("repo").path
+        try fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        func git(_ args: String..., in dir: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0"] + args
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit()
+        }
+        git("init", "-q", "-b", "main", in: main)
+        git("commit", "-q", "--allow-empty", "-m", "base", in: main)
+        let w = root.appendingPathComponent("w").path
+        git("worktree", "add", "-q", w, "-b", "w", in: main)
+
+        // A folder at the destination: refuse, never move into it.
+        try fm.createDirectory(atPath: w + ".devpulse-removing", withIntermediateDirectories: true)
+        XCTAssertNotNil(WorktreeCleaner.move(w, to: w + ".devpulse-removing", repo: main, force: false))
+        XCTAssertTrue(fm.fileExists(atPath: w + "/.git"))
+        try fm.removeItem(atPath: w + ".devpulse-removing")
+
+        // Left aside by a run that was stopped: --clean moves it back.
+        WorktreeCleaner.setMarker(w, original: w)
+        XCTAssertNil(WorktreeCleaner.move(w, to: w + ".devpulse-removing", repo: main, force: false))
+        XCTAssertEqual(WorktreeCleaner.asideMarker(w + ".devpulse-removing"), w)
+        // A lock taken in the meantime does not stop the move back.
+        git("worktree", "lock", w + ".devpulse-removing", in: main)
+        let notes = WorktreeCleaner.restoreLeftAside(repo: main)
+        XCTAssertEqual(notes.count, 1, "\(notes)")
+        XCTAssertTrue(fm.fileExists(atPath: w + "/.git"))
+        XCTAssertNil(WorktreeCleaner.asideMarker(w), "the marker is gone after the move back")
+        git("worktree", "unlock", w, in: main)
+
+        // A user's own worktree with that name, no marker: left alone.
+        let mine = root.appendingPathComponent("x.devpulse-removing").path
+        git("worktree", "add", "-q", mine, "-b", "x", in: main)
+        XCTAssertTrue(WorktreeCleaner.restoreLeftAside(repo: main).isEmpty)
+        XCTAssertTrue(fm.fileExists(atPath: mine + "/.git"))
+    }
 }
