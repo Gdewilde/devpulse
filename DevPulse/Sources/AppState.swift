@@ -27,6 +27,10 @@ class AppState: ObservableObject {
     @Published var lastGuardrailEvent: String? = nil
     @Published var guardrailKills: Int = 0
 
+    // Disk watch: free space on the data volume (swap lives there too).
+    @Published var diskFreeMB: Int? = nil
+    @Published var diskLevel: DiskLevel = .ok
+
     // Agent jobs + pause state (v1.8)
     @Published var agentJobs: AgentJobsReport = .empty
     /// Pids DevPulse paused that are still stopped (from paused.json, verified live).

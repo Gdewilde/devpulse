@@ -137,6 +137,10 @@ struct HeaderSection: View {
                 StatChip(label: "Free", value: fmt(state.stats.freeGB))
                 StatChip(label: "Compressed", value: fmt(state.stats.compressedGB))
                 StatChip(label: "Swap", value: swapText, accent: swapColor)
+                if let disk = state.diskFreeMB {
+                    StatChip(label: "Disk free", value: formatMB(disk),
+                             accent: state.diskLevel == .critical ? .red : state.diskLevel == .low ? .orange : nil)
+                }
                 if let gpu = state.gpuMemory {
                     StatChip(label: "GPU (VRAM)", value: gpu.allocatedFormatted)
                 }

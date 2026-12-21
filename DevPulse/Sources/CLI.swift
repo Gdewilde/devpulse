@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -55,6 +55,8 @@ enum CLI {
         case "pause":             return runPause(flags: flags, json: json)
         case "resume":            return runResume(flags: flags, json: json)
         case "budget":            return runBudget(flags: flags, json: json)
+        case "disk":              return runDisk(flags: flags, json: json)
+        case "offenders":         return runOffenders(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -804,6 +806,13 @@ enum CLI {
                  [--wait] [--timeout 2h] [--interval 30s]
                                        admission check before heavy work.
                                        Exits 0=fits, 1=doesn't, 2=timed out
+          disk [--clean] [--node-modules]
+                                       free disk space and quick wins; --clean
+                                       deletes only the safe ones (package
+                                       caches, Docker build cache, old DerivedData);
+                                       add --node-modules for ones idle 30+ days
+          offenders [--days N]         processes that keep causing memory or
+                                       disk trouble, with the usual fix
           version                      print version
 
         global flags:
