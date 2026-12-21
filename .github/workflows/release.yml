@@ -74,6 +74,11 @@ jobs:
           # Same resources as build.sh: icon and model catalog.
           cp DevPulse/Resources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/"
           cp DevPulse/Resources/models.json "$APP_BUNDLE/Contents/Resources/"
+          # The DevPulse Tabs extension (PR #17). `devpulse chrome setup` reads it
+          # from the bundle. The folder is not on main before #17 is merged.
+          if [[ -d DevPulse/Resources/ChromeExtension ]]; then
+            cp -R DevPulse/Resources/ChromeExtension "$APP_BUNDLE/Contents/Resources/ChromeExtension"
+          fi
 
           BUILD_TIME=$(date '+%Y-%m-%d %H:%M:%S')
           cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
