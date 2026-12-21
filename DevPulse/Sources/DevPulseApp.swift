@@ -35,6 +35,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventMonitor: Any?
     private let autoOptimizer = AutoOptimizer()
     private let memoryGuardrail = MemoryGuardrail(prefs: Preferences.shared)
+    private let diskWatch = DiskWatch()
     private let timelineStore = TimelineStore()
     private let swapTracker = SwapTracker()
     private let ollamaMonitor = OllamaMonitor()
@@ -94,6 +95,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // so it stays running but no-ops when the user disables it.
         memoryGuardrail.appState = appState
         memoryGuardrail.start()
+        diskWatch.appState = appState
+        diskWatch.start()
 
         // Fetch SSD health once (slow operation)
         DispatchQueue.global(qos: .utility).async { [weak self] in

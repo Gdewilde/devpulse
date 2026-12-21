@@ -32,7 +32,6 @@ final class MemoryGuardrail {
     private var trendTimer: Timer?
     private var lastKill: Date = .distantPast
     private var lastWarn: Date = .distantPast
-    private let logPath: URL
 
     /// All state changes run on this queue: the pressure source and the
     /// timers would otherwise race on `lastKill`, `snoozed` and `trend`.
@@ -76,10 +75,6 @@ final class MemoryGuardrail {
 
     init(prefs: Preferences) {
         self.prefs = prefs
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let dir = support.appendingPathComponent("DevPulse")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        logPath = dir.appendingPathComponent("guardrail-log.txt")
     }
 
     // MARK: - Lifecycle
@@ -211,6 +206,7 @@ final class MemoryGuardrail {
         let result = PauseController.pause(roots: pids, label: label)
         guard !result.stopped.isEmpty else { return false }
         lastKill = now
+        OffenderLog.shared.record(name: label, kind: "paused", mb: freedMB)
 
         let sizeStr = format(mb: freedMB)
         log("CRITICAL pressure — paused \(label) (\(sizeStr), pids: \(result.stopped.map(\.pid)))")
@@ -364,6 +360,7 @@ final class MemoryGuardrail {
         switch rec {
         case .restartDaemon(let name, let mb):
             let ok = restartSystemDaemon(name)
+            if ok { OffenderLog.shared.record(name: name, kind: "restarted", mb: mb) }
             let msg = ok
                 ? "Restarted \(name) (was \(format(mb: mb)))"
                 : "Did not restart \(name) (cancelled or failed)"
@@ -406,6 +403,7 @@ final class MemoryGuardrail {
             lastLeakNotice[leak.name] = now
             let text = "\(leak.name) uses \(format(mb: leak.currentMB)) and grows about \(format(mb: leak.mbPerHour)) per hour."
             log("LEAK: \(text)")
+            OffenderLog.shared.record(name: leak.name, kind: "leak", mb: leak.currentMB)
             DispatchQueue.main.async { [weak self] in self?.appState?.lastGuardrailEvent = "Leak: \(text)" }
 
             if PressurePlanner.daemonRemedies[leak.name] != nil {
@@ -424,6 +422,12 @@ final class MemoryGuardrail {
             PressurePlanner.Candidate(name: name, displayName: name, memoryMB: mb, pids: [], appBundleName: nil,
                                       canSignal: false, hardProtected: false, softProtected: false)
         }
+        for d in daemons {
+            if let r = PressurePlanner.daemonRemedies[d.name], d.memoryMB >= r.thresholdMB {
+                OffenderLog.shared.record(name: d.name, kind: "overLimit", mb: d.memoryMB)
+            }
+        }
+        announceRepeatOffenders()
         if let d = PressurePlanner.bloatedDaemon(in: daemons, snoozed: Set(snoozed.keys)) {
             let normal = PressurePlanner.daemonRemedies[d.name].map { format(mb: $0.thresholdMB) } ?? ""
             let text = leakingDaemon?.name == d.name
@@ -436,12 +440,25 @@ final class MemoryGuardrail {
         }
     }
 
+    /// One combined notification for the processes that keep causing
+    /// trouble. Each name is in it at most once a day.
+    private func announceRepeatOffenders() {
+        let names = OffenderLog.shared.newRepeatNotices().filter { $0 != "Disk" }
+        guard !names.isEmpty else { return }
+        let all = OffenderLog.shared.repeatOffenders()
+        let parts = names.compactMap { n in all.first { $0.name == n }.map { "\(n) \($0.episodes)×" } }
+        let body = "In \(OffenderRules.repeatDays) days: \(parts.joined(separator: ", ")). See the usual fix with: devpulse offenders"
+        log("REPEAT: \(body)")
+        notify(title: "Repeat memory offenders", body: body)
+    }
+
     /// Ask to restart a bloated daemon. Runs on `workQueue`.
     private func askDaemonRestart(name: String, memoryMB: Int, title: String, text: String) {
         guard !UserPrompt.shared.isShowing else { return }
         let what = PressurePlanner.daemonRemedies[name]?.what ?? ""
         var parts = [text, what]
         if let s = swapSummary(onlyWhenLow: true) { parts.append(s) }
+        if let r = OffenderLog.shared.repeatLine(for: name) { parts.append(r) }
         parts.append("A restart frees this memory before it causes swap and app kills.\(DaemonRestartHelper.isInstalled ? "" : " macOS asks for your password.") launchd starts \(name) again within a minute. Terminals and Claude sessions keep running.")
         parts.append("If you do not answer in 2 minutes, DevPulse asks again in \(Int(snoozeAfterTimeout / 60)) minutes.")
         log("Asked: restart \(name) (\(format(mb: memoryMB)))")
@@ -519,6 +536,7 @@ final class MemoryGuardrail {
         lastWarn = now
 
         let culprit = breaches.first ?? top
+        if let c = culprit { OffenderLog.shared.record(name: c.displayName, kind: "largest", mb: c.memoryMB) }
         var body = "Memory pressure is \(level.label.lowercased())."
         if let c = culprit {
             body += " Largest: \(c.displayName) at \(c.memoryFormatted)."
@@ -549,31 +567,42 @@ final class MemoryGuardrail {
         mb >= 1024 ? String(format: "%.1f GB", Double(mb) / 1024) : "\(mb) MB"
     }
 
-    private func log(_ message: String) {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-        let line = "[\(timestamp)] \(message)\n"
-        guard let data = line.data(using: .utf8) else { return }
-        if FileManager.default.fileExists(atPath: logPath.path) {
-            if let handle = try? FileHandle(forWritingTo: logPath) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                handle.closeFile()
-            }
-        } else {
-            try? data.write(to: logPath, options: .atomic)
-        }
-    }
+    private func log(_ message: String) { appendGuardrailLog(message) }
 
-    private func notify(title: String, body: String) {
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body = body
-        content.sound = .default
-        let request = UNNotificationRequest(
-            identifier: "devpulse-guardrail-\(Date().timeIntervalSince1970)",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request)
+    private func notify(title: String, body: String) { notifyUser(title: title, body: body) }
+}
+
+private let guardrailLogLock = NSLock()
+
+/// Append a line to ~/Library/Application Support/DevPulse/guardrail-log.txt.
+/// Shared by the memory guardrail and the disk watch.
+func appendGuardrailLog(_ message: String) {
+    let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        .appendingPathComponent("DevPulse")
+    let logPath = dir.appendingPathComponent("guardrail-log.txt")
+    let timestamp = ISO8601DateFormatter().string(from: Date())
+    guard let data = "[\(timestamp)] \(message)\n".data(using: .utf8) else { return }
+    guardrailLogLock.lock()
+    defer { guardrailLogLock.unlock() }
+    if let handle = try? FileHandle(forWritingTo: logPath) {
+        handle.seekToEndOfFile()
+        handle.write(data)
+        handle.closeFile()
+    } else {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? data.write(to: logPath, options: .atomic)
     }
+}
+
+func notifyUser(title: String, body: String) {
+    let content = UNMutableNotificationContent()
+    content.title = title
+    content.body = body
+    content.sound = .default
+    let request = UNNotificationRequest(
+        identifier: "devpulse-guardrail-\(Date().timeIntervalSince1970)",
+        content: content,
+        trigger: nil
+    )
+    UNUserNotificationCenter.current().add(request)
 }

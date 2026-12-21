@@ -1,0 +1,336 @@
+import Foundation
+
+// MARK: - Disk Watch
+//
+// Free disk space is memory too: macOS grows swap in files on the boot disk.
+// On 20 Dec 2026 the disk had 8 GB free, swap could not grow, and macOS showed
+// "Your system has run out of application memory". DiskWatch checks free
+// space every 5 minutes, follows how fast it falls, and offers the quick wins.
+// It deletes nothing without a yes: only items that come back by themselves
+// (package caches, Docker build cache, stale DerivedData) are in the one-click
+// clean. Other items are listed with the command to run.
+
+enum DiskLevel: Int, Comparable {
+    case ok = 0, low = 1, critical = 2
+
+    static func < (a: DiskLevel, b: DiskLevel) -> Bool { a.rawValue < b.rawValue }
+
+    var label: String {
+        switch self {
+        case .ok: return "OK"
+        case .low: return "Low"
+        case .critical: return "Critical"
+        }
+    }
+}
+
+enum DiskRules {
+    /// Low: under 50 GB or 5% free. Critical: under 20 GB or 2% free.
+    static func level(freeMB: Int, totalMB: Int) -> DiskLevel {
+        let lowMB = max(50 * 1024, totalMB / 20)
+        let criticalMB = max(20 * 1024, totalMB / 50)
+        if freeMB < criticalMB { return .critical }
+        if freeMB < lowMB { return .low }
+        return .ok
+    }
+
+    /// Hours until the disk is full at the current rate. Nil when used space
+    /// does not grow by at least 500 MB per hour.
+    static func hoursUntilFull(freeMB: Int, usedGrowthMBPerHour: Double?) -> Double? {
+        guard let g = usedGrowthMBPerHour, g >= 500 else { return nil }
+        return Double(freeMB) / g
+    }
+
+    /// The level to act on: a disk that fills within 6 hours is low already.
+    static func effectiveLevel(freeMB: Int, totalMB: Int, usedGrowthMBPerHour: Double?) -> DiskLevel {
+        let base = level(freeMB: freeMB, totalMB: totalMB)
+        if base == .ok, let h = hoursUntilFull(freeMB: freeMB, usedGrowthMBPerHour: usedGrowthMBPerHour), h < 6 {
+            return .low
+        }
+        return base
+    }
+}
+
+struct DiskStatus {
+    let freeMB: Int
+    let totalMB: Int
+    var usedMB: Int { totalMB - freeMB }
+}
+
+/// Free and total space of the data volume (where swap and home live).
+func currentDiskStatus() -> DiskStatus? {
+    for path in ["/System/Volumes/Data", "/"] {
+        if let a = try? FileManager.default.attributesOfFileSystem(forPath: path),
+           let free = (a[.systemFreeSize] as? NSNumber)?.int64Value,
+           let total = (a[.systemSize] as? NSNumber)?.int64Value, total > 0 {
+            return DiskStatus(freeMB: Int(free / 1_048_576), totalMB: Int(total / 1_048_576))
+        }
+    }
+    return nil
+}
+
+func formatMB(_ mb: Int) -> String {
+    mb >= 1024 ? String(format: "%.1f GB", Double(mb) / 1024) : "\(mb) MB"
+}
+
+// MARK: - Quick wins
+
+struct QuickWin {
+    enum Kind: String {
+        case packageCaches, dockerBuildCache, staleDerivedData
+        case staleNodeModules, gitWorktrees, localSnapshots, downloads
+    }
+
+    let kind: Kind
+    let title: String
+    /// Nil when the size is unknown (snapshots, worktrees).
+    let sizeMB: Int?
+    let detail: String
+    /// True when the item comes back by itself (a download or a rebuild).
+    /// Only safe items are in the one-click clean.
+    let safe: Bool
+    let paths: [String]
+
+    var line: String {
+        let size = sizeMB.map { ": " + formatMB($0) } ?? ""
+        return "• \(title)\(size). \(detail)"
+    }
+}
+
+/// Package-manager caches. Each one downloads again when it is needed.
+let packageCacheCategories: Set<String> = [
+    "npm Cache", "Yarn Cache", "pnpm Cache", "Bun Cache", "Homebrew Cache", "pip Cache", "CocoaPods Cache",
+]
+
+/// Scan for quick wins, largest first. Slow (du over caches and
+/// node_modules, docker, git): call off main.
+func scanQuickWins() -> [QuickWin] {
+    var wins: [QuickWin] = []
+    let home = FileManager.default.homeDirectoryForCurrentUser.path
+
+    let artifacts = scanDevArtifacts()
+    let caches = artifacts.artifacts.filter { packageCacheCategories.contains($0.category) }
+    let cacheMB = caches.reduce(0) { $0 + $1.sizeMB }
+    if cacheMB >= 500 {
+        let names = Array(Set(caches.map(\.category))).sorted().joined(separator: ", ")
+        wins.append(QuickWin(kind: .packageCaches, title: "Package caches (\(names))", sizeMB: cacheMB,
+                             detail: "Safe: they download again when needed.", safe: true, paths: caches.map(\.path)))
+    }
+
+    let docker = scanDockerCache()
+    if docker.available && docker.buildCacheMB >= 500 {
+        wins.append(QuickWin(kind: .dockerBuildCache, title: "Docker build cache", sizeMB: docker.buildCacheMB,
+                             detail: "Safe: the next build makes it again.", safe: true, paths: []))
+    }
+
+    let dd = scanDerivedData()
+    if dd.staleMB >= 500 {
+        wins.append(QuickWin(kind: .staleDerivedData, title: "Xcode DerivedData not built in 30 days", sizeMB: dd.staleMB,
+                             detail: "Safe: Xcode rebuilds it.", safe: true, paths: dd.staleProjects.map(\.path)))
+    }
+
+    let staleNM = artifacts.artifacts.filter { $0.category == "node_modules" && $0.isStale }
+    let staleNMMB = staleNM.reduce(0) { $0 + $1.sizeMB }
+    if staleNMMB >= 1024 {
+        wins.append(QuickWin(kind: .staleNodeModules, title: "node_modules not touched in 30 days (\(staleNM.count) projects)",
+                             sizeMB: staleNMMB, detail: "Needs an install before the project runs again. Delete with: devpulse disk --clean --node-modules",
+                             safe: false, paths: staleNM.map(\.path)))
+    }
+
+    let worktrees = countGitWorktrees(in: "\(home)/Apps")
+    let wtTotal = worktrees.reduce(0) { $0 + $1.count }
+    if wtTotal >= 20 {
+        let top = worktrees.prefix(3).map { "\($0.repo) \($0.count)" }.joined(separator: ", ")
+        wins.append(QuickWin(kind: .gitWorktrees, title: "\(wtTotal) git worktrees (\(top))", sizeMB: nil,
+                             detail: "Each one is a full checkout, often with its own node_modules. Remove merged ones with: git worktree remove <path>, then git worktree prune.",
+                             safe: false, paths: []))
+    }
+
+    let snapshots = localSnapshotCount()
+    if snapshots > 0 {
+        wins.append(QuickWin(kind: .localSnapshots, title: "\(snapshots) Time Machine local snapshot\(snapshots == 1 ? "" : "s")", sizeMB: nil,
+                             detail: "They keep deleted files on the disk, so a cleanup frees no space at first. macOS thins them by itself. To free the space now: tmutil thinlocalsnapshots / 999999999999 4",
+                             safe: false, paths: []))
+    }
+
+    let downloadsMB = directorySizeMB("\(home)/Downloads")
+    if downloadsMB >= 20 * 1024 {
+        wins.append(QuickWin(kind: .downloads, title: "Downloads folder", sizeMB: downloadsMB,
+                             detail: "Check it by hand: sort by size in Finder.", safe: false, paths: []))
+    }
+
+    return wins.sorted { ($0.safe ? 1 : 0, $0.sizeMB ?? 0) > ($1.safe ? 1 : 0, $1.sizeMB ?? 0) }
+}
+
+/// Delete the safe quick wins. Blocks: call off main.
+func cleanSafeQuickWins(_ wins: [QuickWin]) -> [CleanupResult] {
+    var results: [CleanupResult] = []
+    for w in wins where w.safe {
+        switch w.kind {
+        case .packageCaches:
+            var freed = 0
+            for p in w.paths {
+                let mb = directorySizeMB(p)
+                if (try? FileManager.default.removeItem(atPath: p)) != nil { freed += mb }
+            }
+            results.append(CleanupResult(action: "Package caches", freedMB: freed, detail: "Removed \(w.paths.count) caches", success: freed > 0))
+        case .dockerBuildCache:
+            results.append(purgeDockerBuildCache())
+        case .staleDerivedData:
+            results.append(cleanDerivedData())
+        default:
+            break
+        }
+    }
+    return results
+}
+
+/// Worktrees per main repo directly under `root`, most first.
+func countGitWorktrees(in root: String) -> [(repo: String, count: Int)] {
+    let fm = FileManager.default
+    guard let names = try? fm.contentsOfDirectory(atPath: root) else { return [] }
+    var out: [(String, Int)] = []
+    for name in names {
+        var isDir: ObjCBool = false
+        // A main repo has a .git folder; a worktree has a .git file.
+        guard fm.fileExists(atPath: "\(root)/\(name)/.git", isDirectory: &isDir), isDir.boolValue else { continue }
+        let output = runTool("/usr/bin/git", ["-C", "\(root)/\(name)", "worktree", "list", "--porcelain"])
+        let count = output.split(separator: "\n").filter { $0.hasPrefix("worktree ") }.count - 1
+        if count > 0 { out.append((name, count)) }
+    }
+    return out.sorted { $0.1 > $1.1 }
+}
+
+func localSnapshotCount() -> Int {
+    runTool("/usr/bin/tmutil", ["listlocalsnapshots", "/"])
+        .split(separator: "\n").filter { $0.contains("com.apple.TimeMachine") }.count
+}
+
+func directorySizeMB(_ path: String) -> Int {
+    guard FileManager.default.fileExists(atPath: path) else { return 0 }
+    let out = runTool("/usr/bin/du", ["-sk", path])
+    return (Int(out.split(separator: "\t").first ?? "0") ?? 0) / 1024
+}
+
+/// Run a tool and return its stdout. Blocks.
+func runTool(_ path: String, _ args: [String]) -> String {
+    let p = Process()
+    let pipe = Pipe()
+    p.executableURL = URL(fileURLWithPath: path)
+    p.arguments = args
+    p.standardOutput = pipe
+    p.standardError = FileHandle.nullDevice
+    guard (try? p.run()) != nil else { return "" }
+    let data = pipe.fileHandleForReading.readDataToEndOfFile()
+    p.waitUntilExit()
+    return String(decoding: data, as: UTF8.self)
+}
+
+// MARK: - Watcher
+
+final class DiskWatch {
+    weak var appState: AppState?
+    private let queue = DispatchQueue(label: "devpulse.disk", qos: .utility)
+    private var timer: Timer?
+    private var trend = MemoryTrend()
+    private var snoozeUntil: Date = .distantPast
+    private var lastLevel: DiskLevel = .ok
+
+    private let interval: TimeInterval = 300
+    private let snoozeAfterNo: TimeInterval = 2 * 3600
+    private let snoozeAfterNoCritical: TimeInterval = 1800
+    private let snoozeAfterTimeout: TimeInterval = 900
+
+    func start() {
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            self?.queue.async { self?.check() }
+        }
+        queue.async { [weak self] in self?.check() }
+    }
+
+    func stop() {
+        timer?.invalidate()
+        timer = nil
+    }
+
+    /// Runs on `queue`.
+    private func check() {
+        guard let s = currentDiskStatus() else { return }
+        let now = Date()
+        let t = now.timeIntervalSince1970
+        trend.record(name: "disk", mb: s.usedMB, at: t)
+        trend.prune(now: t)
+        let growth = trend.growthMBPerHour("disk", window: 6 * 3600, now: t)
+        let level = DiskRules.effectiveLevel(freeMB: s.freeMB, totalMB: s.totalMB, usedGrowthMBPerHour: growth)
+
+        DispatchQueue.main.async { [weak self] in
+            self?.appState?.diskFreeMB = s.freeMB
+            self?.appState?.diskLevel = level
+        }
+
+        defer { lastLevel = level }
+        guard level != .ok else { return }
+        if lastLevel == .ok {
+            appendGuardrailLog("DISK \(level.label): \(formatMB(s.freeMB)) free of \(formatMB(s.totalMB))")
+        }
+        OffenderLog.shared.record(name: "Disk", kind: "diskLow", mb: s.freeMB)
+
+        // Ask at once when the level gets worse; otherwise wait for the snooze.
+        let worse = level > lastLevel
+        guard worse || now >= snoozeUntil, !UserPrompt.shared.isShowing else { return }
+        snoozeUntil = now.addingTimeInterval(snoozeAfterTimeout)  // no stacked prompts while scanning
+
+        let wins = scanQuickWins()
+        ask(status: s, level: level, growth: growth, wins: wins)
+    }
+
+    private func ask(status s: DiskStatus, level: DiskLevel, growth: Double?, wins: [QuickWin]) {
+        var lines: [String] = []
+        lines.append("macOS needs free disk space to grow swap. When the disk is full, apps freeze and macOS asks you to quit them.")
+        if let h = DiskRules.hoursUntilFull(freeMB: s.freeMB, usedGrowthMBPerHour: growth) {
+            lines.append(String(format: "Free space falls about %@ per hour: the disk is full in about %.0f hours.", formatMB(Int(growth ?? 0)), max(1, h)))
+        }
+        if wins.isEmpty {
+            lines.append("DevPulse found no quick wins. Look at large folders in Finder, or run: du -h -d1 ~ | sort -h")
+        } else {
+            lines.append("Quick wins:\n" + wins.map(\.line).joined(separator: "\n"))
+        }
+        let safe = wins.filter(\.safe)
+        let safeMB = safe.reduce(0) { $0 + ($1.sizeMB ?? 0) }
+        let repeatLine = OffenderLog.shared.repeatLine(for: "Disk")
+        if let repeatLine { lines.append(repeatLine) }
+        lines.append("If you do not answer in 2 minutes, DevPulse asks again in \(Int(snoozeAfterTimeout / 60)) minutes.")
+
+        var buttons: [String] = []
+        if safeMB > 0 { buttons.append("Clean safe items (\(formatMB(safeMB)))") }
+        buttons.append("Not Now")
+
+        let title = "Disk almost full: \(formatMB(s.freeMB)) free"
+        appendGuardrailLog("Asked: disk \(formatMB(s.freeMB)) free, safe quick wins \(formatMB(safeMB))")
+        notifyUser(title: title, body: "DevPulse found quick wins. It needs your answer before it deletes anything.")
+
+        UserPrompt.shared.ask(title: title, message: lines.joined(separator: "\n\n"), buttons: buttons) { [weak self] choice in
+            self?.queue.async {
+                guard let self = self else { return }
+                let now = Date()
+                guard let i = choice else {
+                    self.snoozeUntil = now.addingTimeInterval(self.snoozeAfterTimeout)
+                    appendGuardrailLog("Disk: no answer — did nothing")
+                    return
+                }
+                if safeMB > 0 && i == 0 {
+                    let results = cleanSafeQuickWins(safe)
+                    let freed = results.reduce(0) { $0 + $1.freedMB }
+                    let msg = "Cleaned safe quick wins: \(formatMB(freed)) freed (\(results.map(\.action).joined(separator: ", ")))"
+                    appendGuardrailLog("User chose clean — \(msg)")
+                    notifyUser(title: "Disk cleanup done", body: msg)
+                    DispatchQueue.main.async { self.appState?.lastGuardrailEvent = msg }
+                    self.snoozeUntil = now.addingTimeInterval(self.snoozeAfterNoCritical)
+                } else {
+                    self.snoozeUntil = now.addingTimeInterval(level == .critical ? self.snoozeAfterNoCritical : self.snoozeAfterNo)
+                    appendGuardrailLog("Disk: user chose Not Now — did nothing")
+                }
+            }
+        }
+    }
+}

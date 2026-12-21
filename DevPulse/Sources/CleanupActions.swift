@@ -225,6 +225,9 @@ func scanDockerCache() -> DockerCacheScan {
     do { try proc.run() } catch {
         return DockerCacheScan(buildCacheMB: 0, danglingImagesMB: 0, totalMB: 0, available: true)
     }
+    // A stuck Docker Desktop makes `docker system df` wait for ever (seen on
+    // 20 Dec 2026: 9 minutes and counting). Give up after 10 seconds.
+    terminateAfter(proc, seconds: 10)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
 
@@ -270,6 +273,7 @@ func purgeDockerBuildCache() -> CleanupResult {
 
     do {
         try proc.run()
+        terminateAfter(proc, seconds: 300)
         proc.waitUntilExit()
     } catch {
         return CleanupResult(action: "Docker Cache", freedMB: 0, detail: "Failed to run docker builder prune", success: false)
@@ -522,6 +526,13 @@ func scanAllCleanups() -> CleanupScanResult {
 }
 
 // MARK: - Helpers
+
+/// Stop `proc` if it still runs after `seconds`.
+func terminateAfter(_ proc: Process, seconds: Double) {
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+        if proc.isRunning { proc.terminate() }
+    }
+}
 
 /// Parse Docker size strings like "2.5GB", "500MB", "1.2GB (30%)"
 private func parseDockerSize(_ s: String) -> Int {
