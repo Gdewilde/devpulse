@@ -1,0 +1,37 @@
+DevPulse/Sources/StandingRules.swift
+  s_9fdbaa527b350b::t_4de6fc7d7e6df6 20-22,210-212,215,222-226
+  s_9fdbaa527b350b::t_d73c320fcf7864 227-229
+DevPulse/Tests/ChurnWatchTests.swift
+  s_9fdbaa527b350b::t_4de6fc7d7e6df6 87-90,92-94
+DevPulse/Tests/StandingRulesTests.swift
+  s_9fdbaa527b350b::t_4de6fc7d7e6df6 98-109
+DevPulse/Sources/MemoryGuardrail.swift
+  s_9fdbaa527b350b::t_4de6fc7d7e6df6 551-552,562-563
+DevPulse/Sources/ChurnWatch.swift
+  s_9fdbaa527b350b::t_4de6fc7d7e6df6 134-136,138-145,273,326,350
+DevPulse/Tests/WorktreeCleanupTests.swift
+  s_9fdbaa527b350b::t_660686b1e8d34d 110-111,252,259-267,280-281,284-289
+  s_9fdbaa527b350b::t_4ae38271a172fb 150,196,240
+  s_9fdbaa527b350b::t_86d2cdb6e6b5d0 290
+DevPulse/Sources/TopProcesses.swift
+  s_9fdbaa527b350b::t_4de6fc7d7e6df6 770-771
+DevPulse/Sources/WorktreeCleanup.swift
+  s_9fdbaa527b350b::t_660686b1e8d34d 19
+  s_9fdbaa527b350b::t_b1746ff6ce3240 40-47,76,95-96,252-260,275-276,278,287-290,299-332,377,379,394,454-462,475-483,489-495,500,502-508,511-512,542-543,562-567
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c4e6aa1a926fec8acb9b104085920b8b1cf0d469",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
