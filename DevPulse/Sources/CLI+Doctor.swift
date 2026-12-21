@@ -2,6 +2,15 @@ import Foundation
 
 // MARK: - devpulse doctor
 
+enum DoctorRules {
+    /// Much swap in use while much memory is free: pages from an earlier
+    /// peak that never came back. Harmless for speed, but the swap files
+    /// hold disk space.
+    static func isStaleSwap(swapUsedGB: Double, freeGB: Double, totalGB: Double) -> Bool {
+        swapUsedGB >= 8 && totalGB > 0 && freeGB / totalGB >= 0.3
+    }
+}
+
 extension CLI {
 
     struct DoctorFinding {
@@ -36,7 +45,15 @@ extension CLI {
         case (.warning, _):
             out.append(.init(level: .watch, area: "Memory", text: "Pressure elevated, \(swapText)."))
         default:
-            out.append(.init(level: .ok, area: "Memory", text: "Pressure normal, \(swapText)."))
+            let m = MemoryStats.current()
+            if DoctorRules.isStaleSwap(swapUsedGB: m.swapUsedGB, freeGB: m.freeGB, totalGB: m.totalGB) {
+                out.append(.init(level: .watch, area: "Memory",
+                                 text: String(format: "Pressure normal, but %.1f GB of swap is in use while %.0f GB of memory is free. These are old pages from an earlier peak. The swap files also take %.0f GB of disk.",
+                                              m.swapUsedGB, m.freeGB, swap.total / 1024),
+                                 fix: "Swap shrinks when the processes that own those pages quit. Quit long-running apps you do not use (browsers, Docker Desktop, old dev servers), or restart the Mac."))
+            } else {
+                out.append(.init(level: .ok, area: "Memory", text: "Pressure normal, \(swapText)."))
+            }
         }
 
         // Disk and time to full (from the timeline the app records)
