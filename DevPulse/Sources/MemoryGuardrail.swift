@@ -15,26 +15,39 @@ import UserNotifications
 //   2. Cap the hog      — flags any process group above a configurable RAM
 //                        ceiling so a single workload (local model, runaway
 //                        build, agent fan-out) can't balloon unchecked.
-//   3. Kill before freeze — when pressure goes CRITICAL and auto-kill is armed,
-//                        SIGKILLs the largest non-protected offender before the
-//                        machine locks up. Opt-in, cooldown-guarded, and gated
-//                        by a protected-process allowlist.
-//
-// The kill path is deliberately conservative: off by default, fires only on the
-// kernel's critical level (not the derived %used), respects a cooldown, and
-// never touches system processes or the user's editors/terminals.
+//   3. Ask before kill  — when pressure goes CRITICAL and the guardrail is
+//                        armed, PressurePlanner finds the cause (a bloated
+//                        system daemon, or an app big enough to matter) and
+//                        DevPulse ASKS. It never kills without a yes. Agent
+//                        jobs are still paused automatically: a pause keeps
+//                        the work and is undone with resume.
+//   4. See leaks early  — samples memory every 5 minutes and flags a process
+//                        that keeps growing, hours before it causes pressure.
 
 final class MemoryGuardrail {
     weak var appState: AppState?
     private let prefs: Preferences
     private var pressureSource: DispatchSourceMemoryPressure?
     private var backstopTimer: Timer?
+    private var trendTimer: Timer?
     private var lastKill: Date = .distantPast
     private var lastWarn: Date = .distantPast
     private let logPath: URL
 
+    /// All state changes run on this queue: the pressure source and the
+    /// timers would otherwise race on `lastKill`, `snoozed` and `trend`.
+    private let workQueue = DispatchQueue(label: "devpulse.guardrail", qos: .userInitiated)
+    /// Process names the user said "Not Now" to, until the given date.
+    private var snoozed: [String: Date] = [:]
+    private var trend = MemoryTrend()
+    private var lastLeakNotice: [String: Date] = [:]
+
     // Tunables
-    private let killCooldown: TimeInterval = 60      // min seconds between auto-kills
+    private let killCooldown: TimeInterval = 60      // min seconds between actions or prompts
+    private let snoozeAfterNo: TimeInterval = 1800   // "Not Now" keeps a target quiet this long
+    private let snoozeAfterTimeout: TimeInterval = 900
+    private let trendInterval: TimeInterval = 300    // leak sampling cadence (s)
+    private let leakNoticeCooldown: TimeInterval = 6 * 3600
     private let warnCooldown: TimeInterval = 120     // min seconds between warnings
     private let backstopInterval: TimeInterval = 8   // fallback poll cadence (s)
 
@@ -75,7 +88,7 @@ final class MemoryGuardrail {
         // poll — which is exactly the window where acting prevents a freeze.
         let src = DispatchSource.makeMemoryPressureSource(
             eventMask: [.warning, .critical],
-            queue: DispatchQueue.global(qos: .userInitiated)
+            queue: workQueue
         )
         src.setEventHandler { [weak self] in
             guard let self = self, let source = self.pressureSource else { return }
@@ -93,10 +106,16 @@ final class MemoryGuardrail {
         // Poll the real level too — cheap, since we bail before doing any work
         // unless the kernel actually reports pressure.
         backstopTimer = Timer.scheduledTimer(withTimeInterval: backstopInterval, repeats: true) { [weak self] _ in
-            DispatchQueue.global(qos: .utility).async {
+            self?.workQueue.async {
                 self?.handlePressure(currentMemoryPressureLevel())
             }
         }
+
+        // Layer 4: leak detection, independent of pressure.
+        trendTimer = Timer.scheduledTimer(withTimeInterval: trendInterval, repeats: true) { [weak self] _ in
+            self?.workQueue.async { self?.sampleTrend() }
+        }
+        workQueue.async { [weak self] in self?.sampleTrend() }
         log("Guardrail started")
     }
 
@@ -105,6 +124,8 @@ final class MemoryGuardrail {
         pressureSource = nil
         backstopTimer?.invalidate()
         backstopTimer = nil
+        trendTimer?.invalidate()
+        trendTimer = nil
         log("Guardrail stopped")
     }
 
@@ -130,6 +151,7 @@ final class MemoryGuardrail {
         let agentJobs = getAgentJobs()
 
         // Layer 3: act before freeze — only on CRITICAL, only when armed.
+        // Pauses are automatic (reversible). Kills are only ever offered.
         if level == .critical && prefs.guardrailAutoKill {
             let paused = PauseController.pausedPids()
 
@@ -149,14 +171,12 @@ final class MemoryGuardrail {
             let unpaused = killable.filter { !Set($0.pids).isSubset(of: paused) }
             let unpausedBreaches = breaches.filter { !Set($0.pids).isSubset(of: paused) }
             let pool = unpausedBreaches.isEmpty ? unpaused : unpausedBreaches
-            if let target = selectTarget(from: pool) {
-                if prefs.guardrailPauseInsteadOfKill {
-                    if attemptPause(pids: target.pids, label: target.displayName, freedMB: target.memoryMB) { return }
-                } else {
-                    attemptKill(target, lastResort: isSoftProtected(target))
-                    return
-                }
+            if prefs.guardrailPauseInsteadOfKill, let target = selectTarget(from: pool) {
+                if attemptPause(pids: target.pids, label: target.displayName, freedMB: target.memoryMB) { return }
             }
+
+            let notPaused = procs.filter { !Set($0.pids).isSubset(of: paused) }
+            if offerRelief(procs: notPaused, ceilingMB: ceilingMB) { return }
         }
 
         // Otherwise just warn (non-destructive, naming the actual culprit —
@@ -224,38 +244,182 @@ final class MemoryGuardrail {
         return false
     }
 
-    // MARK: - Kill
+    // MARK: - Ask, then act
 
-    /// `lastResort` is true when the target is a soft-protected app (editor /
-    /// terminal) killed only because it was the dominant consumer and nothing
-    /// safer would relieve the pressure. The user is told explicitly.
-    private func attemptKill(_ proc: ProcessInfo_Memory, lastResort: Bool) {
+    private func candidate(for proc: ProcessInfo_Memory) -> PressurePlanner.Candidate {
+        PressurePlanner.Candidate(
+            name: proc.name,
+            displayName: proc.displayName,
+            memoryMB: proc.memoryMB,
+            pids: proc.pids,
+            appBundleName: proc.appBundleName,
+            canSignal: canSignal(proc.pids),
+            hardProtected: isHardProtected(proc),
+            softProtected: isSoftProtected(proc)
+        )
+    }
+
+    /// Replace each known daemon's RSS with its real footprint from `top`,
+    /// and add the daemon when it is not in the top list at all.
+    private func withDaemonFootprints(_ candidates: [PressurePlanner.Candidate]) -> [PressurePlanner.Candidate] {
+        var out = candidates
+        for (name, mb) in daemonFootprintsMB() {
+            if let i = out.firstIndex(where: { $0.name == name }) {
+                let c = out[i]
+                out[i] = .init(name: c.name, displayName: c.displayName, memoryMB: max(c.memoryMB, mb),
+                               pids: c.pids, appBundleName: c.appBundleName, canSignal: c.canSignal,
+                               hardProtected: c.hardProtected, softProtected: c.softProtected)
+            } else {
+                out.append(.init(name: name, displayName: name, memoryMB: mb, pids: [],
+                                 appBundleName: nil, canSignal: false, hardProtected: false, softProtected: false))
+            }
+        }
+        return out
+    }
+
+    /// Ask the user what to do at critical pressure. Returns false when the
+    /// planner found nothing that would help, so the caller warns instead.
+    /// Runs on `workQueue`.
+    private func offerRelief(procs: [ProcessInfo_Memory], ceilingMB: Int) -> Bool {
         let now = Date()
-        guard now.timeIntervalSince(lastKill) >= killCooldown else { return }
+        guard now.timeIntervalSince(lastKill) >= killCooldown else { return true }
+        guard !UserPrompt.shared.isShowing else { return true }
+        snoozed = snoozed.filter { $0.value > now }
+
+        let totalMB = Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)
+        let plan = PressurePlanner.plan(
+            candidates: withDaemonFootprints(procs.map(candidate(for:))),
+            totalRAMMB: totalMB,
+            ceilingMB: ceilingMB,
+            snoozed: Set(snoozed.keys)
+        )
+        guard !plan.isEmpty else { return false }
         lastKill = now
 
-        let freedMB = proc.memoryMB
-        // SIGTERM first for a chance to flush, then SIGKILL to guarantee it goes.
-        for pid in proc.pids { kill(pid, SIGTERM) }
-        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 2) {
-            for pid in proc.pids { kill(pid, SIGKILL) }
+        let stats = MemoryStats.current()
+        var lines: [String] = []
+        if stats.swapUsedMB >= 1024 {
+            lines.append(String(format: "Swap: %.1f of %.1f GB used.", stats.swapUsedMB / 1024, stats.swapTotalMB / 1024))
         }
+        var buttons: [String] = []
+        for rec in plan {
+            switch rec {
+            case .restartDaemon(let name, let mb):
+                let what = PressurePlanner.daemonRemedies[name]?.what ?? ""
+                lines.append("\(name) uses \(format(mb: mb)). \(what) DevPulse cannot stop it, but a restart frees this memory\(DaemonRestartHelper.isInstalled ? "" : ": macOS asks for your password"). launchd starts \(name) again within a minute. Terminals and Claude sessions keep running.")
+                buttons.append("Restart \(name)")
+            case .kill(let c, let lastResort):
+                var line = "\(c.displayName) uses \(format(mb: c.memoryMB))."
+                if lastResort { line += " It is an editor or terminal and can hold unsaved work." }
+                if c.appBundleName != nil {
+                    line += " Quit closes it the normal way first, so it can save its state."
+                    buttons.append("Quit \(c.name)")
+                } else {
+                    line += " Kill ends it. Unsaved work in it is lost."
+                    buttons.append("Kill \(c.name)")
+                }
+                lines.append(line)
+            }
+        }
+        if !plan.contains(where: { if case .kill = $0 { return true }; return false }) {
+            lines.append("No app is large enough that closing it would help.")
+        }
+        lines.append("If you do not answer in 2 minutes, DevPulse does nothing.")
+        buttons.append("Not Now")
 
-        let freedStr = format(mb: freedMB)
-        let reason = lastResort
-            ? "CRITICAL pressure — last-resort killed soft-protected \(proc.displayName)"
-            : "CRITICAL pressure — killed \(proc.displayName)"
-        log("\(reason) (\(freedStr), pids: \(proc.pids))")
-        notify(
-            title: "Guardrail killed \(proc.name)",
-            body: lastResort
-                ? "\(proc.name) was the largest memory consumer and the only way to avoid a freeze. Freed ~\(freedStr)."
-                : "Critical memory pressure — freed ~\(freedStr) to prevent a system freeze."
-        )
-        DispatchQueue.main.async { [weak self] in
-            let suffix = lastResort ? " — last resort" : ""
-            self?.appState?.lastGuardrailEvent = "Killed \(proc.name) (\(freedStr)) — critical pressure\(suffix)"
-            self?.appState?.guardrailKills += 1
+        let names = plan.map { rec -> String in
+            switch rec {
+            case .restartDaemon(let name, _): return name
+            case .kill(let c, _): return c.name
+            }
+        }
+        log("CRITICAL pressure — asked: \(buttons.dropLast().joined(separator: " / "))")
+        notify(title: "Critical memory pressure", body: "DevPulse needs your answer before it acts.")
+
+        UserPrompt.shared.ask(
+            title: "Critical memory pressure",
+            message: lines.joined(separator: "\n\n"),
+            buttons: buttons
+        ) { [weak self] choice in
+            self?.workQueue.async {
+                guard let self = self else { return }
+                guard let i = choice, i < plan.count else {
+                    let snooze = choice == nil ? self.snoozeAfterTimeout : self.snoozeAfterNo
+                    let until = Date().addingTimeInterval(snooze)
+                    for n in names { self.snoozed[n] = until }
+                    self.log(choice == nil ? "No answer — did nothing" : "User chose Not Now — did nothing")
+                    return
+                }
+                // Off the work queue: a quit waits up to 10 s, a restart
+                // waits for the password dialog.
+                DispatchQueue.global(qos: .userInitiated).async { self.perform(plan[i]) }
+            }
+        }
+        return true
+    }
+
+    /// Carry out what the user chose. Blocks: runs on a global queue.
+    private func perform(_ rec: PressurePlanner.Recommendation) {
+        switch rec {
+        case .restartDaemon(let name, let mb):
+            let ok = restartSystemDaemon(name)
+            let msg = ok
+                ? "Restarted \(name) (was \(format(mb: mb)))"
+                : "Did not restart \(name) (cancelled or failed)"
+            log("User chose restart — \(msg)")
+            DispatchQueue.main.async { [weak self] in self?.appState?.lastGuardrailEvent = msg }
+
+        case .kill(let c, let lastResort):
+            if let bundle = c.appBundleName {
+                quitAppThenKill(bundleName: bundle, pids: c.pids)
+            } else {
+                terminateThenKill(c.pids)
+            }
+            let freedStr = format(mb: c.memoryMB)
+            let suffix = lastResort ? " (last resort)" : ""
+            log("User chose kill — ended \(c.displayName)\(suffix) (\(freedStr), pids: \(c.pids))")
+            DispatchQueue.main.async { [weak self] in
+                self?.appState?.lastGuardrailEvent = "Closed \(c.name) (\(freedStr)) — you approved it"
+                self?.appState?.guardrailKills += 1
+            }
+        }
+    }
+
+    // MARK: - Leak detection
+
+    /// Runs on `workQueue` every `trendInterval`.
+    private func sampleTrend() {
+        guard prefs.memoryGuardrailEnabled else { return }
+        let now = Date()
+        let t = now.timeIntervalSince1970
+        let procs = getTopProcesses(limit: 15)
+        let footprints = daemonFootprintsMB()
+        for p in procs where footprints[p.name] == nil { trend.record(name: p.name, mb: p.memoryMB, at: t) }
+        for (name, mb) in footprints { trend.record(name: name, mb: mb, at: t) }
+        trend.prune(now: t)
+
+        for leak in trend.leaks(now: t) {
+            if let last = lastLeakNotice[leak.name], now.timeIntervalSince(last) < leakNoticeCooldown { continue }
+            lastLeakNotice[leak.name] = now
+            let text = "\(leak.name) uses \(format(mb: leak.currentMB)) and grows about \(format(mb: leak.mbPerHour)) per hour."
+            log("LEAK: \(text)")
+            DispatchQueue.main.async { [weak self] in self?.appState?.lastGuardrailEvent = "Leak: \(text)" }
+
+            if PressurePlanner.daemonRemedies[leak.name] != nil, !UserPrompt.shared.isShowing {
+                let what = PressurePlanner.daemonRemedies[leak.name]?.what ?? ""
+                UserPrompt.shared.ask(
+                    title: "\(leak.name) is leaking memory",
+                    message: "\(text)\n\n\(what)\n\nA restart frees this memory before it causes swap and app kills.\(DaemonRestartHelper.isInstalled ? "" : " macOS asks for your password.") launchd starts \(leak.name) again within a minute. Terminals and Claude sessions keep running.",
+                    buttons: ["Restart \(leak.name)", "Not Now"]
+                ) { [weak self] choice in
+                    guard choice == 0 else { return }
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        self?.perform(.restartDaemon(name: leak.name, memoryMB: leak.currentMB))
+                    }
+                }
+            } else {
+                notify(title: "\(leak.name) keeps growing", body: "\(text) Restart it when you can.")
+            }
         }
     }
 
@@ -273,8 +437,8 @@ final class MemoryGuardrail {
         if let c = culprit {
             body += " Largest: \(c.displayName) at \(c.memoryFormatted)."
             body += prefs.guardrailAutoKill
-                ? " Auto-kill is armed if pressure goes critical."
-                : " Quit it, or arm auto-kill in DevPulse settings."
+                ? " DevPulse will ask before it kills anything if pressure goes critical."
+                : " Quit it, or let DevPulse offer help in its settings."
         }
         // Name the heaviest agent job: a process family like "Python" hides
         // which agent session started it.
