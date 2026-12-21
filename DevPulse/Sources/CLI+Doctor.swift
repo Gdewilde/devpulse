@@ -3,6 +3,14 @@ import Foundation
 // MARK: - devpulse doctor
 
 enum DoctorRules {
+    /// The dates in `tmutil listlocalsnapshotdates /` output (yyyy-MM-dd-HHmmss).
+    static func parseSnapshotDates(_ text: String) -> [Date] {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd-HHmmss"
+        return text.split(separator: "\n").compactMap { f.date(from: $0.trimmingCharacters(in: .whitespaces)) }
+    }
+
     /// Much swap in use while much memory is free: pages from an earlier
     /// peak that never came back. Harmless for speed, but the swap files
     /// hold disk space.
@@ -62,11 +70,21 @@ extension CLI {
             let level = DiskRules.effectiveLevel(freeMB: d.freeMB, totalMB: d.totalMB, usedGrowthMBPerHour: growth)
             var text = "\(formatMB(d.freeMB)) free of \(formatMB(d.totalMB))"
             text += d.purgeableMB >= 1024 ? ", and \(formatMB(d.purgeableMB)) purgeable." : "."
-            if let h = DiskRules.hoursUntilFull(freeMB: d.freeMB, usedGrowthMBPerHour: growth) {
+            let hours = DiskRules.hoursUntilFull(freeMB: d.freeMB, usedGrowthMBPerHour: growth)
+            if let h = hours {
                 text += String(format: " It falls %@ per hour: full in about %.0f hours.", formatMB(Int(growth ?? 0)), max(1, h))
             }
-            let fix = level == .ok ? nil : "devpulse disk, and devpulse worktrees --clean --thin-snapshots"
-            out.append(.init(level: level == .ok ? ((DiskRules.hoursUntilFull(freeMB: d.freeMB, usedGrowthMBPerHour: growth) ?? 99) < 24 ? .watch : .ok)
+            var fixes: [String] = []
+            if level != .ok || (hours ?? 99) < 24 { fixes.append("devpulse disk, and devpulse worktrees --clean") }
+            let snaps = DoctorRules.parseSnapshotDates(runTool("/usr/bin/tmutil", ["listlocalsnapshotdates", "/"]))
+            if d.purgeableMB >= 10 * 1024, let oldest = snaps.min() {
+                let df = DateFormatter()
+                df.dateFormat = "d MMM HH:mm"
+                text += " \(snaps.count) Time Machine local snapshots (oldest \(df.string(from: oldest))) hold old copies of changed and deleted files."
+                fixes.append("macOS deletes local snapshots when it needs the space. To free it now: tmutil thinlocalsnapshots / 999999999999 4")
+            }
+            let fix = fixes.isEmpty ? nil : fixes.joined(separator: "\n            ")
+            out.append(.init(level: level == .ok ? ((hours ?? 99) < 24 ? .watch : .ok)
                                                  : (level == .critical ? .act : .watch),
                              area: "Disk", text: text, fix: fix))
         }
