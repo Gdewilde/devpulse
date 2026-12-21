@@ -163,12 +163,26 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Data Refresh
 
+    /// Tasks of earlier refreshes that have not finished. A task that hangs
+    /// (a `docker` call when Docker Desktop hangs) is not started again
+    /// until it ends, so hung calls cannot pile up.
+    private let refreshTasks = RefreshTasks()
+    private var refreshInFlightSince: Date?
+
     private func refreshData() {
+        // One refresh at a time. Before 21 Dec 2026 each refresh waited
+        // forever for all its tasks: one hung `docker stats` stopped every
+        // refresh for 5 days, and 129 calls piled up.
+        if let since = refreshInFlightSince, Date().timeIntervalSince(since) < 60 { return }
+        refreshInFlightSince = Date()
+        let tasks = refreshTasks
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
 
             // Gather data in parallel
             let group = DispatchGroup()
+            let lock = NSLock()
+            var done = Set<String>()
             var procs: [ProcessInfo_Memory] = []
             var zombies: [ZombieGroup] = []
             var docker: DockerStats?
@@ -179,55 +193,70 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             var agentJobs: AgentJobsReport = .empty
             var pausedPids: Set<Int32> = []
 
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                procs = getTopProcesses(limit: 8)
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                zombies = getZombieProcesses()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                docker = getDockerStats()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                chrome = getChromeStats()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                inactive = getInactiveDevServers()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                gpu = getGPUMemoryInfo()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                ollama = self.ollamaMonitor.getStatus()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                agentJobs = getAgentJobs()
-                pausedPids = PauseController.pausedPids()
-                group.leave()
+            func run(_ name: String, _ work: @escaping () -> Void) {
+                guard tasks.begin(name) else { return }
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    work()
+                    lock.lock(); done.insert(name); lock.unlock()
+                    tasks.end(name)
+                    group.leave()
+                }
             }
 
-            group.wait()
+            run("processes") { let v = getTopProcesses(limit: 8); lock.lock(); procs = v; lock.unlock() }
+            run("zombies") { let v = getZombieProcesses(); lock.lock(); zombies = v; lock.unlock() }
+            run("docker") { let v = getDockerStats(); lock.lock(); docker = v; lock.unlock() }
+            run("chrome") { let v = getChromeStats(); lock.lock(); chrome = v; lock.unlock() }
+            run("dev servers") { let v = getInactiveDevServers(); lock.lock(); inactive = v; lock.unlock() }
+            run("gpu") { let v = getGPUMemoryInfo(); lock.lock(); gpu = v; lock.unlock() }
+            run("ollama") { let v = self.ollamaMonitor.getStatus(); lock.lock(); ollama = v; lock.unlock() }
+            run("agent jobs") {
+                let j = getAgentJobs(), p = PauseController.pausedPids()
+                lock.lock(); agentJobs = j; pausedPids = p; lock.unlock()
+            }
 
+            if group.wait(timeout: .now() + 20) == .timedOut {
+                let late = tasks.running.sorted().joined(separator: ", ")
+                appendGuardrailLog("Refresh: no answer in 20 s from \(late) — kept their old values")
+            }
+            lock.lock()
+            let finished = done
+            let (procsNow, zombiesNow, dockerNow, chromeNow, inactiveNow, gpuNow, ollamaNow, jobsNow, pausedNow) =
+                (procs, zombies, docker, chrome, inactive, gpu, ollama, agentJobs, pausedPids)
+            lock.unlock()
+
+            DispatchQueue.main.async {
+                self.applyRefresh(finished: finished, procs: procsNow, zombies: zombiesNow, docker: dockerNow,
+                                  chrome: chromeNow, inactive: inactiveNow, gpu: gpuNow, ollama: ollamaNow,
+                                  agentJobs: jobsNow, pausedPids: pausedNow)
+                self.refreshInFlightSince = nil
+            }
+        }
+    }
+
+    /// Put the refresh results on screen. A task that did not finish keeps
+    /// its old value. Runs on main.
+    private func applyRefresh(finished: Set<String>, procs procsIn: [ProcessInfo_Memory], zombies zombiesIn: [ZombieGroup],
+                              docker dockerIn: DockerStats?, chrome chromeIn: ChromeStats?,
+                              inactive inactiveIn: [InactiveServerGroup], gpu gpuIn: GPUMemoryInfo?,
+                              ollama ollamaIn: OllamaStatus?, agentJobs agentJobsIn: AgentJobsReport,
+                              pausedPids pausedIn: Set<Int32>) {
+        let procs = finished.contains("processes") ? procsIn : appState.processes
+        let zombies = finished.contains("zombies") ? zombiesIn : appState.zombies
+        let docker = finished.contains("docker") ? dockerIn : appState.dockerStats
+        let chrome = finished.contains("chrome") ? chromeIn : appState.chromeStats
+        let inactive = finished.contains("dev servers") ? inactiveIn : appState.inactiveServers
+        let gpu = finished.contains("gpu") ? gpuIn : appState.gpuMemory
+        let ollama = finished.contains("ollama") ? ollamaIn : appState.ollamaStatus
+        let agentJobs = finished.contains("agent jobs") ? agentJobsIn : appState.agentJobs
+        let pausedPids = finished.contains("agent jobs") ? pausedIn : appState.pausedPids
+        do {
             // electron depends on procs
             let electron = getElectronStats(processes: procs)
             let stats = self.appState.stats
 
-            DispatchQueue.main.async {
+            do {
                 if gpu?.allocatedMB != self.appState.gpuMemory?.allocatedMB {
                     self.appState.gpuMemory = gpu
                 }
@@ -981,5 +1010,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return result
+    }
+}
+
+/// The names of refresh tasks that run now. Thread-safe.
+final class RefreshTasks {
+    private let lock = NSLock()
+    private var names = Set<String>()
+
+    /// False when the task from an earlier refresh still runs.
+    func begin(_ name: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return names.insert(name).inserted
+    }
+
+    func end(_ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        names.remove(name)
+    }
+
+    var running: Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return names
     }
 }
