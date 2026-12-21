@@ -83,19 +83,37 @@ final class StandingRules {
     private let lock = NSLock()
     private let url: URL
     private var store = Store()
+    /// The file date at the last read or write. The CLI changes the file
+    /// from another process: read it again when the date changes.
+    private var loadedDate: Date?
 
     init(directory: URL? = nil) {
         let dir = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DevPulse")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         url = dir.appendingPathComponent("rules.json")
-        if let data = try? Data(contentsOf: url) {
-            let dec = JSONDecoder()
-            dec.dateDecodingStrategy = .iso8601
-            if let s = try? dec.decode(Store.self, from: data) { store = s }
+        if FileManager.default.fileExists(atPath: url.path) {
+            reload()
         } else if directory == nil {
             backfill(from: dir.appendingPathComponent("guardrail-log.txt"))
         }
+    }
+
+    private var fileDate: Date? {
+        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+    }
+
+    private func reload() {
+        guard let data = try? Data(contentsOf: url) else { return }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        if let s = try? dec.decode(Store.self, from: data) { store = s }
+        loadedDate = fileDate
+    }
+
+    /// Call under the lock, before each read and change.
+    private func reloadIfChanged() {
+        if let d = fileDate, d != loadedDate { reload() }
     }
 
     private func backfill(from log: URL) {
@@ -109,11 +127,13 @@ final class StandingRules {
         enc.dateEncodingStrategy = .iso8601
         enc.outputFormatting = [.prettyPrinted, .sortedKeys]
         if let data = try? enc.encode(store) { try? data.write(to: url, options: .atomic) }
+        loadedDate = fileDate
     }
 
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
+        reloadIfChanged()
         return body()
     }
 

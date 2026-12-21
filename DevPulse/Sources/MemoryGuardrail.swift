@@ -290,20 +290,29 @@ final class MemoryGuardrail {
         snoozed = snoozed.filter { $0.value > now }
 
         let totalMB = Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)
-        let plan = PressurePlanner.plan(
+        var plan = PressurePlanner.plan(
             candidates: withDaemonFootprints(procs.map(candidate(for:))),
             totalRAMMB: totalMB,
             ceilingMB: ceilingMB,
             snoozed: Set(snoozed.keys)
         )
         guard !plan.isEmpty else { return false }
+        // A rule restarts its daemon without a prompt. When the rule is in
+        // its cooldown, the daemon leaves the plan and the prompt offers
+        // the other items: critical pressure must never get no answer.
         for rec in plan {
-            if case .restartDaemon(let name, let mb) = rec,
-               runStandingRestart(name: name, memoryMB: mb, reason: "Critical memory pressure.") {
+            guard case .restartDaemon(let name, let mb) = rec else { continue }
+            switch runStandingRestart(name: name, memoryMB: mb, reason: "Critical memory pressure.") {
+            case .ran:
                 lastKill = now
                 return true
+            case .cooldown:
+                plan.removeAll { if case .restartDaemon(let n, _) = $0 { return n == name }; return false }
+            case .noRule:
+                break
             }
         }
+        guard !plan.isEmpty else { return false }
         lastKill = now
 
         var lines: [String] = []
@@ -471,7 +480,8 @@ final class MemoryGuardrail {
 
     /// Ask to restart a bloated daemon. Runs on `workQueue`.
     private func askDaemonRestart(name: String, memoryMB: Int, title: String, text: String) {
-        if runStandingRestart(name: name, memoryMB: memoryMB, reason: text) { return }
+        // With a rule, no prompt: the rule ran, or it ran in the last 30 minutes.
+        if runStandingRestart(name: name, memoryMB: memoryMB, reason: text) != .noRule { return }
         guard !UserPrompt.shared.isShowing else { return }
         let key = RuleKey.restart(name)
         let offerAlways = StandingRules.shared.shouldOfferAlways(key: key)
@@ -532,17 +542,19 @@ final class MemoryGuardrail {
         StandingRules.shared.add(key: RuleKey.restart(name), label: "Restart \(name) when it is too large")
     }
 
+    enum RuleRun { case ran, cooldown, noRule }
+
     /// Restart `name` without a prompt when the user made a rule for it.
-    /// Returns true when the rule applies (also inside its cooldown, so that
-    /// no prompt follows). Runs on `workQueue`.
-    private func runStandingRestart(name: String, memoryMB: Int, reason: String) -> Bool {
+    /// Runs on `workQueue`.
+    private func runStandingRestart(name: String, memoryMB: Int, reason: String) -> RuleRun {
         let key = RuleKey.restart(name)
-        guard StandingRules.shared.hasRule(key), DaemonRestartHelper.isInstalled else { return false }
-        guard StandingRules.shared.claimRun(key: key) != nil else { return true }
+        guard StandingRules.shared.hasRule(key), DaemonRestartHelper.isInstalled else { return .noRule }
+        guard StandingRules.shared.claimRun(key: key) != nil else { return .cooldown }
         log("RULE: restart \(name) (\(format(mb: memoryMB))) without a prompt — \(reason)")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
-            let ok = restartSystemDaemon(name)
+            // Never a password dialog here: nobody asked for this action now.
+            let ok = DaemonRestartHelper.restartWithoutPassword(name)
             if ok { OffenderLog.shared.record(name: name, kind: "restarted", mb: memoryMB) }
             let msg = ok ? "Restarted \(name) (was \(self.format(mb: memoryMB))) by your rule"
                          : "Your rule could not restart \(name)"
@@ -552,7 +564,7 @@ final class MemoryGuardrail {
             self.notify(title: msg, body: "\(reason) Stop this rule with: devpulse rules --remove \(name)")
             DispatchQueue.main.async { self.appState?.lastGuardrailEvent = msg }
         }
-        return true
+        return .ran
     }
 
     /// After "Not Now", stay quiet about these names for 30 minutes. After no
