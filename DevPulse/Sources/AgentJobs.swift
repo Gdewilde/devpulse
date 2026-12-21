@@ -378,6 +378,7 @@ func readPSTable() -> [PSRow] {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     return parsePSTable(String(data: data, encoding: .utf8) ?? "")

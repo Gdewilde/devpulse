@@ -219,6 +219,7 @@ func runTool(_ path: String, _ args: [String]) -> String {
     p.standardOutput = pipe
     p.standardError = FileHandle.nullDevice
     guard (try? p.run()) != nil else { return "" }
+    killAfter(p, seconds: 600)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     p.waitUntilExit()
     return String(decoding: data, as: UTF8.self)

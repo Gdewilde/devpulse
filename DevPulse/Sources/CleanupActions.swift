@@ -209,6 +209,7 @@ func scanDockerCache() -> DockerCacheScan {
     whichProc.standardOutput = whichPipe
     whichProc.standardError = FileHandle.nullDevice
     do { try whichProc.run() } catch { return DockerCacheScan(buildCacheMB: 0, danglingImagesMB: 0, totalMB: 0, available: false) }
+    killAfter(whichProc, seconds: 5)
     whichProc.waitUntilExit()
     guard whichProc.terminationStatus == 0 else {
         return DockerCacheScan(buildCacheMB: 0, danglingImagesMB: 0, totalMB: 0, available: false)
@@ -558,6 +559,7 @@ private func duSizeKB(_ path: String) -> Int {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return 0 }
+    killAfter(proc, seconds: 600)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return 0 }

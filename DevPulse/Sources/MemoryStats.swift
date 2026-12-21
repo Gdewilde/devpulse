@@ -217,6 +217,7 @@ func getSSDHealth() -> SSDHealth {
     do { try proc.run() } catch {
         return SSDHealth(dataWrittenGB: 0, dataReadGB: 0, powerOnHours: 0, available: false)
     }
+    killAfter(proc, seconds: 10)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
 
