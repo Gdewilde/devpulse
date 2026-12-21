@@ -104,15 +104,35 @@ final class WorktreeCleanupTests: XCTestCase {
     }
 
     func testRebuildable() {
-        XCTAssertTrue(WorktreeScanner.isRebuildable("node_modules"))
-        XCTAssertTrue(WorktreeScanner.isRebuildable("packages/web/.next"))
-        XCTAssertTrue(WorktreeScanner.isRebuildable(".cache/test-builds/x"))
+        XCTAssertTrue(WorktreeScanner.isRebuildable("node_modules/"))
+        XCTAssertTrue(WorktreeScanner.isRebuildable("packages/web/.next/"))
+        XCTAssertTrue(WorktreeScanner.isRebuildable(".yarn/cache/"))
         XCTAssertTrue(WorktreeScanner.isRebuildable("debug.log"))
-        XCTAssertTrue(WorktreeScanner.isRebuildable(".yarn/cache"))
         XCTAssertFalse(WorktreeScanner.isRebuildable(".env.local"))
         XCTAssertFalse(WorktreeScanner.isRebuildable("dev.db"))
         XCTAssertFalse(WorktreeScanner.isRebuildable(".dev.vars"))
-        XCTAssertFalse(WorktreeScanner.isRebuildable("thoughts"))
+        XCTAssertFalse(WorktreeScanner.isRebuildable("thoughts/"))
+        XCTAssertFalse(WorktreeScanner.isRebuildable("tmp/"), "scratch folders hold notes and plans")
+        XCTAssertFalse(WorktreeScanner.isRebuildable("deploy/build/prod.env"), "a file is never skipped for a parent folder name")
+        XCTAssertFalse(WorktreeScanner.isRebuildable("node_modules"), "a file named like a folder is not a folder")
+    }
+
+    func testSameTreeDoesNotCrashOnSocketsOrFifos() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        defer { try? fm.removeItem(atPath: base) }
+        for side in ["a", "b"] {
+            try fm.createDirectory(atPath: "\(base)/\(side)/run", withIntermediateDirectories: true)
+            XCTAssertEqual(mkfifo("\(base)/\(side)/run/fifo", 0o600), 0)
+            try "same".write(toFile: "\(base)/\(side)/run/x.txt", atomically: true, encoding: .utf8)
+        }
+        var budget = 1 << 20
+        XCTAssertFalse(WorktreeScanner.sameTree("\(base)/a/run", "\(base)/b/run", budget: &budget), "a FIFO counts as different")
+        try fm.removeItem(atPath: "\(base)/a/run/fifo"); try fm.removeItem(atPath: "\(base)/b/run/fifo")
+        budget = 1 << 20
+        XCTAssertTrue(WorktreeScanner.sameTree("\(base)/a/run", "\(base)/b/run", budget: &budget))
+        budget = 3
+        XCTAssertFalse(WorktreeScanner.sameTree("\(base)/a/run", "\(base)/b/run", budget: &budget), "past the budget: keep")
     }
 
     /// A real repo with a worktree: ignored files other than rebuildable
@@ -145,6 +165,9 @@ final class WorktreeCleanupTests: XCTestCase {
         try write("A=1", wt + "/.env")
         try write("x", wt + "/node_modules/pkg/index.js")
         XCTAssertNil(WorktreeScanner.ignoredFileThatDiffers(worktree: wt, main: main), "same .env, node_modules is rebuildable")
+
+        try fm.createSymbolicLink(atPath: wt + "/shared.db", withDestinationPath: "/nonexistent/shared.db")
+        XCTAssertNil(WorktreeScanner.ignoredFileThatDiffers(worktree: wt, main: main), "a symlink loses no data")
 
         try write("rows", wt + "/dev.db")
         XCTAssertEqual(WorktreeScanner.ignoredFileThatDiffers(worktree: wt, main: main), "dev.db")
@@ -200,5 +223,50 @@ final class WorktreeCleanupTests: XCTestCase {
         XCTAssertEqual(names(result.failed.map(\.path)), ["wt-keep"])
         XCTAssertTrue(fm.fileExists(atPath: keep + "/dev.db"), "the new ignored file is kept")
         XCTAssertFalse(fm.fileExists(atPath: go))
+    }
+
+    /// Cases where git itself would delete work: untracked files hidden by
+    /// config, skip-worktree changes, a worktree nested inside another.
+    func testScanKeepsWorkThatGitWouldDelete() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        let main = root.appendingPathComponent("repo").path
+        try fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        func git(_ args: String..., in dir: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"] + args
+            var env = ProcessInfo.processInfo.environment
+            env["GIT_AUTHOR_DATE"] = "2026-01-01T10:00:00"; env["GIT_COMMITTER_DATE"] = "2026-01-01T10:00:00"
+            p.environment = env
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit()
+        }
+        git("init", "-q", "-b", "main", in: main)
+        try "a".write(toFile: main + "/config.txt", atomically: true, encoding: .utf8)
+        git("add", ".", in: main)
+        git("commit", "-qm", "init", in: main)
+        git("config", "status.showUntrackedFiles", "no", in: main)
+        let names = ["wt-untracked", "wt-skip", "wt-outer", "wt-clean"]
+        for n in names { git("worktree", "add", "-q", root.appendingPathComponent(n).path, "-b", n, in: main) }
+        git("worktree", "add", "-q", root.appendingPathComponent("wt-outer/inner").path, "-b", "inner", in: main)
+        try "work".write(toFile: root.appendingPathComponent("wt-untracked/new.txt").path, atomically: true, encoding: .utf8)
+        let skip = root.appendingPathComponent("wt-skip").path
+        git("update-index", "--skip-worktree", "config.txt", in: skip)
+        try "local".write(toFile: skip + "/config.txt", atomically: true, encoding: .utf8)
+        let old = Date(timeIntervalSinceNow: -30 * 86400)
+        for n in names + ["inner"] {
+            for f in ["HEAD", "index", "logs/HEAD"] {
+                try? fm.setAttributes([.modificationDate: old], ofItemAtPath: main + "/.git/worktrees/\(n)/\(f)")
+            }
+        }
+
+        let report = WorktreeScanner.scan(root: root.path, withSizes: false)
+        func verdict(_ n: String) -> WorktreeVerdict? { report.items.first { $0.path.hasSuffix("/" + n) }?.verdict }
+        XCTAssertEqual(verdict("wt-untracked"), .keep("has uncommitted changes"))
+        XCTAssertEqual(verdict("wt-skip"), .keep("has files marked skip-worktree or assume-unchanged"))
+        XCTAssertEqual(verdict("wt-outer"), .keep("another worktree is inside it"))
+        XCTAssertTrue(verdict("wt-clean")?.isRemovable ?? false)
     }
 }

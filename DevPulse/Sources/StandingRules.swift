@@ -198,5 +198,16 @@ final class StandingRules {
         }
     }
 
+    /// Undo a claim when the run failed, so that the next check can act
+    /// again (or prompt) at once.
+    func releaseRun(key: String) {
+        locked {
+            guard let i = store.rules.firstIndex(where: { $0.key == key }) else { return }
+            store.rules[i].lastRun = nil
+            store.rules[i].runs = max(0, store.rules[i].runs - 1)
+            save()
+        }
+    }
+
     func hasRule(_ key: String) -> Bool { locked { rule(key) != nil } }
 }

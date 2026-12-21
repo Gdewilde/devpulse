@@ -78,7 +78,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.appState.updateSwapTrend()
             self?.swapTracker.record(swapGB: self?.appState.stats.swapUsedGB ?? 0)
             self?.updateStatusBar()
-            self?.refreshData()
+            self?.refreshData(fromTimer: true)
         }
 
         // Detect local AI runtimes once at launch (presentation-neutral CTAs)
@@ -171,13 +171,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var refreshInFlightSince: Date?
     private var refreshPending = false
 
-    private func refreshData() {
+    private func refreshData(fromTimer: Bool = false) {
         // One refresh at a time. If a refresh waits forever for all its
         // tasks, one hung `docker stats` stops every refresh, and calls pile up.
         // A refresh asked for while one runs (after a kill or a cleanup)
-        // runs when that one ends.
+        // runs when that one ends. A timer tick is dropped: under memory
+        // pressure refreshes take long, and must not run back to back.
         if let since = refreshInFlightSince, Date().timeIntervalSince(since) < 60 {
-            refreshPending = true
+            if !fromTimer { refreshPending = true }
             return
         }
         refreshInFlightSince = Date()

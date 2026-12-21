@@ -242,6 +242,7 @@ final class DiskWatch {
     private var lastLevel: DiskLevel = .ok
     /// The level at the last prompt.
     private var promptedLevel: DiskLevel = .ok
+    private var okSince: Date?
 
     private let interval: TimeInterval = 300
     private let snoozeAfterNo: TimeInterval = 2 * 3600
@@ -289,7 +290,14 @@ final class DiskWatch {
         }
 
         defer { lastLevel = level }
-        guard level != .ok else { return }
+        // 30 minutes at OK: the next drop is a new episode and may prompt
+        // at once, also inside the snooze.
+        if level == .ok {
+            if okSince == nil { okSince = now }
+            if let t = okSince, now.timeIntervalSince(t) >= 1800 { promptedLevel = .ok }
+            return
+        }
+        okSince = nil
         if lastLevel == .ok {
             appendGuardrailLog("DISK \(level.label): \(formatMB(s.freeMB)) free of \(formatMB(s.totalMB))")
         }
@@ -429,8 +437,9 @@ final class DiskWatch {
                     if choice == .cleanAndWorktrees, let report = worktreeWin?.worktrees {
                         let r = WorktreeCleaner.clean(report)
                         freed += r.freedMB
-                        parts.append("\(r.removed.count) worktrees" + (r.failed.isEmpty ? "" : " (\(r.failed.count) kept: changed files)"))
-                        if snapshots && !r.removed.isEmpty && thinLocalSnapshots(allowPassword: false) { parts.append("local snapshots thinned") }
+                        parts.append("\(r.removed.count) worktrees" + (r.failed.isEmpty ? "" : " (\(r.failed.count) kept: changed since the scan)"))
+                        // The user clicked this choice: a password dialog is expected.
+                        if snapshots && !r.removed.isEmpty && thinLocalSnapshots() { parts.append("local snapshots thinned") }
                     }
                     let msg = "Disk cleanup: \(formatMB(freed)) freed (\(parts.joined(separator: ", ")))"
                     appendGuardrailLog("User chose clean — \(msg)")

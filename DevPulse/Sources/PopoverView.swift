@@ -667,7 +667,7 @@ struct OverheadSection: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionLabel("Overhead")
 
-            if let docker = state.dockerStats, !docker.statsKnown {
+            if let docker = state.dockerStats, docker.notAnswering {
                 OverheadRow(
                     icon: "shippingbox",
                     text: "Docker Desktop does not answer (\(docker.vmFormatted) reserved). Quit it and start it again.",
@@ -677,10 +677,12 @@ struct OverheadSection: View {
             } else if let docker = state.dockerStats {
                 OverheadRow(
                     icon: "shippingbox",
-                    text: docker.isIdle
+                    text: !docker.statsKnown
+                        ? "Docker VM, \(docker.vmFormatted) reserved"
+                        : docker.isIdle
                         ? "Docker idle, \(docker.vmFormatted) reserved"
                         : "\(docker.containerCount) containers using \(docker.containerFormatted)",
-                    actionLabel: docker.wasteMB > 500 || docker.isIdle ? "Restart VM" : nil,
+                    actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM" : nil,
                     action: { onAction(.restartDockerVM) }
                 )
                 // OrbStack suggestion when Docker waste is chronic
