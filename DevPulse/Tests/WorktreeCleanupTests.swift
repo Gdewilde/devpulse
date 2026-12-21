@@ -214,7 +214,7 @@ final class WorktreeCleanupTests: XCTestCase {
             }
         }
 
-        let report = WorktreeScanner.scan(root: root.path, withSizes: false)
+        let report = WorktreeScanner.scan(root: root.path, withSizes: false, cwds: [])
         func names(_ paths: [String]) -> [String] { paths.map { ($0 as NSString).lastPathComponent }.sorted() }
         XCTAssertEqual(names(report.removable.map(\.path)), ["wt-go", "wt-keep"])
 
@@ -272,7 +272,9 @@ final class WorktreeCleanupTests: XCTestCase {
             }
         }
 
-        let report = WorktreeScanner.scan(root: root.path, withSizes: false)
+        // No process list: other tools (git fsmonitor daemons) can start in
+        // a new worktree for a moment, and that is not what this tests.
+        let report = WorktreeScanner.scan(root: root.path, withSizes: false, cwds: [])
         func verdict(_ n: String) -> WorktreeVerdict? { report.items.first { $0.path.hasSuffix("/" + n) }?.verdict }
         XCTAssertEqual(verdict("wt-untracked"), .keep("has uncommitted changes"))
         XCTAssertEqual(verdict("wt-skip"), .keep("has files marked skip-worktree or assume-unchanged"))
