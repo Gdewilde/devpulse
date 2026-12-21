@@ -61,12 +61,12 @@ enum OffenderRules {
 
     /// The usual cause and fix, for names DevPulse knows.
     static let hints: [String: String] = [
-        "fseventsd": "fseventsd grows when tools write many files: git worktrees, node_modules and build output under ~/Apps. Remove merged worktrees, and run devpulse clean to keep Spotlight out of build folders.",
+        "fseventsd": "fseventsd grows when tools write many files: git worktrees, node_modules and build output under ~/Apps. Remove old worktrees with devpulse worktrees --clean, and see which folders write the most with devpulse churn.",
         "mds_stores": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",
         "mds": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",
         "Chrome": "Chrome grows with open tabs. Turn on Memory Saver (Settings > Performance) and close tab groups you do not use.",
         "Google Chrome": "Chrome grows with open tabs. Turn on Memory Saver (Settings > Performance) and close tab groups you do not use.",
-        "Disk": "Run devpulse disk to see the quick wins. Git worktrees and Time Machine local snapshots are the usual cause.",
+        "Disk": "Run devpulse disk to see the quick wins. Git worktrees are the usual cause: devpulse worktrees --clean --thin-snapshots.",
     ]
 
     // MARK: Backfill from guardrail-log.txt

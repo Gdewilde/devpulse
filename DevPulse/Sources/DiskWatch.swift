@@ -90,6 +90,8 @@ struct QuickWin {
     /// Only safe items are in the one-click clean.
     let safe: Bool
     let paths: [String]
+    /// For `.gitWorktrees`: the worktrees that can go.
+    var worktrees: WorktreeReport? = nil
 
     var line: String {
         let size = sizeMB.map { ": " + formatMB($0) } ?? ""
@@ -137,13 +139,14 @@ func scanQuickWins() -> [QuickWin] {
                              safe: false, paths: staleNM.map(\.path)))
     }
 
-    let worktrees = countGitWorktrees(in: "\(home)/Apps")
-    let wtTotal = worktrees.reduce(0) { $0 + $1.count }
-    if wtTotal >= 20 {
-        let top = worktrees.prefix(3).map { "\($0.repo) \($0.count)" }.joined(separator: ", ")
-        wins.append(QuickWin(kind: .gitWorktrees, title: "\(wtTotal) git worktrees (\(top))", sizeMB: nil,
-                             detail: "Each one is a full checkout, often with its own node_modules. Remove merged ones with: git worktree remove <path>, then git worktree prune.",
-                             safe: false, paths: []))
+    let wt = WorktreeScanner.scan(root: "\(home)/Apps")
+    if wt.removableMB >= 500 {
+        let byRepo = Dictionary(grouping: wt.removable, by: { ($0.repo as NSString).lastPathComponent })
+            .map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
+        let top = byRepo.prefix(3).map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+        wins.append(QuickWin(kind: .gitWorktrees, title: "\(wt.removable.count) git worktrees that can go (\(top))", sizeMB: wt.removableMB,
+                             detail: "Merged or idle, with all work in commits. The branches stay. See them with: devpulse worktrees",
+                             safe: false, paths: wt.removable.map(\.path), worktrees: wt))
     }
 
     let snapshots = localSnapshotCount()
@@ -187,16 +190,11 @@ func cleanSafeQuickWins(_ wins: [QuickWin]) -> [CleanupResult] {
 
 /// Worktrees per main repo directly under `root`, most first.
 func countGitWorktrees(in root: String) -> [(repo: String, count: Int)] {
-    let fm = FileManager.default
-    guard let names = try? fm.contentsOfDirectory(atPath: root) else { return [] }
     var out: [(String, Int)] = []
-    for name in names {
-        var isDir: ObjCBool = false
-        // A main repo has a .git folder; a worktree has a .git file.
-        guard fm.fileExists(atPath: "\(root)/\(name)/.git", isDirectory: &isDir), isDir.boolValue else { continue }
-        let output = runTool("/usr/bin/git", ["-C", "\(root)/\(name)", "worktree", "list", "--porcelain"])
+    for path in WorktreeScanner.mainRepos(in: root) {
+        let output = runTool("/usr/bin/git", ["-C", path, "worktree", "list", "--porcelain"])
         let count = output.split(separator: "\n").filter { $0.hasPrefix("worktree ") }.count - 1
-        if count > 0 { out.append((name, count)) }
+        if count > 0 { out.append(((path as NSString).lastPathComponent, count)) }
     }
     return out.sorted { $0.1 > $1.1 }
 }
@@ -322,34 +320,59 @@ final class DiskWatch {
         }
         lines.append("If you do not answer in 2 minutes, DevPulse asks again in \(Int(snoozeAfterTimeout / 60)) minutes.")
 
-        var buttons: [String] = []
-        if safeMB > 0 { buttons.append("Clean safe items (\(formatMB(safeMB)))") }
-        if offerAlways { buttons.append("Always clean safe items") }
-        buttons.append("Not Now")
+        let worktreeWin = wins.first { $0.kind == .gitWorktrees && $0.worktrees != nil }
+        let snapshots = wins.contains { $0.kind == .localSnapshots }
+        if let w = worktreeWin {
+            var t = "\"Also remove worktrees\" removes the \(w.worktrees!.removable.count) worktrees with git worktree remove. Git refuses any with changed files."
+            if snapshots { t += " It also thins the Time Machine local snapshots, so that the space comes back now. The backups on your backup disk stay." }
+            lines.insert(t, at: lines.count - 1)
+        }
+
+        enum Choice { case clean, always, cleanAndWorktrees, notNow }
+        var choices: [(String, Choice)] = []
+        if safeMB > 0 { choices.append(("Clean safe items (\(formatMB(safeMB)))", .clean)) }
+        if offerAlways { choices.append(("Always clean safe items", .always)) }
+        if let w = worktreeWin {
+            let total = safeMB + (w.sizeMB ?? 0)
+            choices.append((safeMB > 0 ? "Also remove worktrees (\(formatMB(total)))" : "Remove worktrees (\(formatMB(total)))", .cleanAndWorktrees))
+        }
+        choices.append(("Not Now", .notNow))
+        let buttons = choices.map(\.0)
 
         let title = "Disk almost full: \(formatMB(s.freeMB)) free"
-        appendGuardrailLog("Asked: disk \(formatMB(s.freeMB)) free, safe quick wins \(formatMB(safeMB))")
+        appendGuardrailLog("Asked: disk \(formatMB(s.freeMB)) free, safe quick wins \(formatMB(safeMB))\(worktreeWin.map { ", worktrees \(formatMB($0.sizeMB ?? 0))" } ?? "")")
         notifyUser(title: title, body: "DevPulse found quick wins. It needs your answer before it deletes anything.")
 
-        UserPrompt.shared.ask(title: title, message: lines.joined(separator: "\n\n"), buttons: buttons) { [weak self] choice in
+        UserPrompt.shared.ask(title: title, message: lines.joined(separator: "\n\n"), buttons: buttons) { [weak self] index in
             self?.queue.async {
                 guard let self = self else { return }
                 let now = Date()
-                guard let i = choice else {
+                guard let index, index < choices.count else {
                     self.snoozeUntil = now.addingTimeInterval(self.snoozeAfterTimeout)
                     appendGuardrailLog("Disk: no answer — did nothing")
                     return
                 }
-                let always = offerAlways && i == 1
-                if safeMB > 0 { StandingRules.shared.recordAnswer(key: RuleKey.diskCleanSafe, yes: i == 0 || always) }
-                if always {
+                let choice = choices[index].1
+                if safeMB > 0 { StandingRules.shared.recordAnswer(key: RuleKey.diskCleanSafe, yes: choice != .notNow) }
+                if choice == .always {
                     StandingRules.shared.add(key: RuleKey.diskCleanSafe, label: "Clean safe items when the disk is low")
                     _ = StandingRules.shared.claimRun(key: RuleKey.diskCleanSafe, now: now)
                 }
-                if safeMB > 0 && (i == 0 || always) {
-                    let results = cleanSafeQuickWins(safe)
-                    let freed = results.reduce(0) { $0 + $1.freedMB }
-                    let msg = "Cleaned safe quick wins: \(formatMB(freed)) freed (\(results.map(\.action).joined(separator: ", ")))"
+                if choice != .notNow {
+                    var parts: [String] = []
+                    var freed = 0
+                    if safeMB > 0 {
+                        let results = cleanSafeQuickWins(safe)
+                        freed += results.reduce(0) { $0 + $1.freedMB }
+                        parts.append(contentsOf: results.map(\.action))
+                    }
+                    if choice == .cleanAndWorktrees, let report = worktreeWin?.worktrees {
+                        let r = WorktreeCleaner.clean(report)
+                        freed += r.freedMB
+                        parts.append("\(r.removed.count) worktrees" + (r.failed.isEmpty ? "" : " (\(r.failed.count) kept: changed files)"))
+                        if snapshots && !r.removed.isEmpty && thinLocalSnapshots() { parts.append("local snapshots thinned") }
+                    }
+                    let msg = "Disk cleanup: \(formatMB(freed)) freed (\(parts.joined(separator: ", ")))"
                     appendGuardrailLog("User chose clean — \(msg)")
                     notifyUser(title: "Disk cleanup done", body: msg)
                     DispatchQueue.main.async { self.appState?.lastGuardrailEvent = msg }
