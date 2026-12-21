@@ -670,9 +670,9 @@ struct OverheadSection: View {
             if let docker = state.dockerStats, docker.notAnswering {
                 OverheadRow(
                     icon: "shippingbox",
-                    text: "Docker Desktop does not answer (\(docker.vmFormatted) reserved). Quit it and start it again.",
-                    actionLabel: nil,
-                    action: {}
+                    text: "Docker Desktop does not answer (\(docker.vmFormatted) reserved)",
+                    actionLabel: "Restart…",
+                    action: { onAction(.restartHungDocker) }
                 )
             } else if let docker = state.dockerStats {
                 OverheadRow(
@@ -2927,6 +2927,7 @@ enum AppAction {
     case autoFix
     case quickClean
     case restartDockerVM
+    case restartHungDocker
     case toggleAutoOptimizer
     case openURL(String)
     case chromeTaskManager
