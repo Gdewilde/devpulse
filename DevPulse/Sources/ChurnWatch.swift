@@ -212,20 +212,24 @@ final class ChurnWatch {
         stream == nil ? Self.load() : queue.sync { hours }
     }
 
+    /// "Most file changes in the last 2 hours: ~/Apps/x/.cache (129388, a
+    /// build or tool cache); ..." Nil when nothing changed much.
+    func topChangesLine(hours: Int = 2) -> String? {
+        let since = ChurnRules.hourStart(Date().addingTimeInterval(-Double(hours) * 3600))
+        let top = ChurnRules.top(snapshot().filter { $0.start >= since }, limit: 3).filter { $0.count >= 100 }
+        guard !top.isEmpty else { return nil }
+        let list = top.map { t in
+            "\(t.group) (\(t.count)\(ChurnRules.describe(t.group).map { ", \($0)" } ?? ""))"
+        }.joined(separator: "; ")
+        return "Most file changes in the last \(hours) hours: \(list)."
+    }
+
     /// One line for a prompt about `daemon`: the folders that changed most
     /// in the last 2 hours, and a hung Docker Desktop. Nil for other daemons.
     func causeLine(for daemon: String) -> String? {
         guard daemon == "fseventsd" else { return nil }
-        let since = Date().addingTimeInterval(-2 * 3600)
-        let recent = snapshot().filter { $0.start >= ChurnRules.hourStart(since) }
         var parts: [String] = []
-        let top = ChurnRules.top(recent, limit: 3).filter { $0.count >= 100 }
-        if !top.isEmpty {
-            let list = top.map { t in
-                "\(t.group) (\(t.count)\(ChurnRules.describe(t.group).map { ", \($0)" } ?? ""))"
-            }.joined(separator: "; ")
-            parts.append("Most file changes in the last 2 hours: \(list).")
-        }
+        if let top = topChangesLine() { parts.append(top) }
         if DockerStatsGate.isPaused {
             parts.append("Docker Desktop does not answer. A hung app that watches files can make fseventsd keep its events in memory: quit Docker Desktop and start it again.")
         }
