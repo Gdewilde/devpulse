@@ -100,6 +100,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Tiered protection: system processes are *never* killed; editors and terminals (Code, Cursor, Xcode, Ghostty, iTerm…) are killed only as a **last resort** when one of them is itself the runaway and nothing safer would help — because a full freeze loses that work too
 - User allowlist for apps that must never be touched, even as a last resort
 - **Pause before kill** _(v1.8)_: when the heaviest offender is an agent job, it is paused (SIGSTOP), not killed — on by default once the guardrail is armed. Optionally pause instead of kill for every process group
+- **Agent sessions one by one** _(v1.8)_: at critical pressure the guardrail never offers to end all Claude Code sessions at once. It offers only idle sessions, by folder and size: no transcript write in the last 10 minutes and under 5% CPU. It picks the largest first, at most 5, only enough to free the needed memory, and at least one session always keeps running. A session whose idle time is unknown (Codex and other agent CLIs) counts as working and is never offered
 - Warnings name the heaviest agent job and the session that started it
 - Status banner in the popover (shown under pressure) reveals whether auto-kill is armed and the likely target; one tap to its settings
 
@@ -121,11 +122,43 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - `devpulse budget` — an admission check agents call before heavy work: free cores (sampled), available memory, swap, kernel pressure, and optionally how long you've been away from the keyboard
 - `--wait` polls until the budget fits (or `--timeout`), so a job queue waits its turn instead of piling on
 
+**Disk, worktrees and repeat offenders** _(v1.8)_
+- Free disk space is memory too: macOS grows swap in files on the boot disk. DevPulse checks free space every 5 minutes, and treats a disk that will be full within 6 hours as low. When the disk is full within 12 hours, a notification (no prompt) names the rate and the folders that grew, at most once in 6 hours
+- When the disk is low, it lists the quick wins and asks before it deletes anything. The one-click clean takes only items that come back by themselves: package caches, Docker build cache, old DerivedData
+- It also recommends what it never deletes by itself, each item with its size, path and how to remove it: folders in `~/Apps` with no git and no project file (what a removed worktree leaves behind), large old files on the Desktop and in Downloads (screen recordings, videos, installers, archives, downloads that did not finish), folders in `/private/tmp` not changed in 2 days, browsers that Puppeteer, Playwright and Cypress downloaded, old Node versions in nvm (it keeps the default and the newest of each major version), and a full Trash. Files in the Trash, and then in the Time Machine local snapshots, still take the space: DevPulse says so, with the commands that free it
+- `devpulse worktrees` finds git worktrees that can go: merged or idle, with all work in commits, not in use, not locked, not made by Orca, and with no work that `git worktree remove` would delete without a warning. Git deletes ignored files, and with `status.showUntrackedFiles=no` also untracked files, so DevPulse checks these itself: untracked files, files marked skip-worktree, the content of each tracked file (read in full, so fsmonitor or `core.trustctime=false` cannot hide an edit), a worktree or `.git` folder nested inside, files that cannot be deleted, commits that only the worktree's own reflog holds, and each ignored file. A worktree with a rebase, merge or other operation in progress, a disk mounted inside, or tracked files with a clean filter stays. DevPulse never runs `git worktree prune`: it only shows worktrees whose folder is gone, because prune can delete commits that only their git data holds. An ignored file must be rebuildable (a whole `node_modules` or `.next` folder; a `build`, `dist`, `target` or `.venv` folder next to the manifest of the tool that makes it; or a symlink) or the same as in the main checkout (a `.env`, a local database, notes in `tmp/`). Before a removal, DevPulse moves the worktree aside (`git worktree move` to `<path>.devpulse-removing`), checks it again there, and only then removes it. A tool that still writes to the old path gets an error, not a silent loss. If a run stops while a worktree is aside, the next `--clean` moves it back. It does so only when the worktree is still exactly where DevPulse put it and is not locked. Only one clean runs at a time. Files in a submodule folder that is not set up, and a per-worktree `core.worktree`, also keep a worktree. `--clean` removes them with `git worktree remove` (the branches stay). `--thin-snapshots` also thins the Time Machine local snapshots that still hold the removed files
+- `devpulse prune` runs each tool's own cache prune: Docker build cache older than 7 days, `pnpm store prune`, `uv cache prune`, `brew cleanup --prune=7`, and the npm, Yarn, Bun, Go and pip caches and unavailable iOS simulators. It never deletes a cache folder itself: `pnpm store prune` keeps the packages that projects link to, and deleting the store would break them. A tool that is working (an install, a build) is skipped. Without `--clean` it only measures; `--only pnpm,uv` picks tools. Each run is measured before and after and logged
+- `devpulse size <path>` shows what a folder uses and what deleting it frees now. On APFS these differ: clones and hard links share their space, and Time Machine local snapshots hold every file older than the newest snapshot. DevPulse reads the private size of each file (`getattrlistbulk`), never follows symlinks, stays on one volume and skips iCloud files that are not on the Mac
+- `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
+- `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
+- Each 30 minutes DevPulse also measures the size of the busiest folders. The disk prompt, doctor and the popover ("Grows fast") name the folders that grew 1 GB or more in 2 hours. `devpulse churn` lists each measured folder with its growth
+- `devpulse doctor` is one list of what to look at: memory pressure and swap room, disk and time to full (with purgeable space and the Time Machine local snapshots behind it), old swap that still holds disk space, the folders that grow, fseventsd, file changes, Docker Desktop (does it answer), repeat offenders and rules. Each item is OK, WATCH or ACT with the fix. It exits 1 when an item is ACT
+
+**Learn from answers** _(v1.8)_
+- After you give the same yes 3 times in a row, the prompt offers "Always" (for example "Always restart fseventsd")
+- Then DevPulse does that action without a prompt, at most once in 30 minutes, and sends a notice
+- Only actions that lose no work can become rules: daemon restarts and the safe cache cleanup. Quit and kill always ask
+- `devpulse rules` lists the rules; `devpulse rules --remove fseventsd` removes one. Settings has the same list
+
+**Timeline chart** _(v1.8)_
+- The popover shows memory used and swap, and free disk in its own chart, for the last 24 hours, with a mark for each prompt, restart, pause, cleanup and leak. Hover shows the values and the events at that time
+- "Memory Timeline" opens a large chart with the list of events
+- `devpulse timeline --png chart.png` saves the same chart
+
 **RAM Report & Timeline**
 - Full report panel via Cmd+Shift+M
 - System overview, GPU stats, verdict, waste breakdown, top processes, AI model compatibility
 - Memory timeline with event detection (spikes, Docker starts, etc.)
 - Weekly summary notification
+
+**Suspend idle Chrome tabs** _(v1.8)_
+- One button (in the Chrome row, and under the verdict when memory is short) suspends the tabs you did not use for 2 hours. It uses Chrome's own discard: the tab stays in the tab strip, its back/forward history and scroll position stay, and a click reloads it.
+- It never suspends the tab you see in a window, a pinned tab, a tab that plays sound, a tab Chrome keeps active for you, or a page that is not a web page.
+- DevPulse measures Chrome's memory before and after, and says how much it freed.
+- This needs the small **DevPulse Tabs** extension (in `DevPulse/Resources/ChromeExtension`). It has no site access and no content scripts, so it cannot read any page. Its permissions: tab titles and URLs, bookmarks (for the OneTab import), and native messaging to talk to DevPulse.
+- Set up: `devpulse chrome setup` (or "Set up tab suspend" in the Chrome row), then in `chrome://extensions` turn on Developer mode and click "Load unpacked". Check with `devpulse chrome status`.
+- CLI: `devpulse tabs` lists the idle tabs; `devpulse tabs --suspend [--hours N]` suspends them.
+- **Leave OneTab:** in OneTab, use "Export / Import URLs" and copy the text. `devpulse onetab-import` (reads the clipboard, a file, or stdin) adds each OneTab group as a bookmark folder under Other bookmarks / "OneTab import <date>". Running it again skips links that are already there. After that you can remove OneTab, which can read and change all your data on all websites.
 
 **Auto-Update**
 - Checks GitHub releases on launch
@@ -215,6 +248,13 @@ devpulse babysit --target-free-mb 8192 --json    # long-run watchdog
 devpulse jobs                                    # heavy jobs per agent session
 devpulse pause 11193 && devpulse resume all      # SIGSTOP / SIGCONT a job tree
 devpulse budget --cpu 6 --mem 8G --wait          # admission check before heavy work
+devpulse doctor                                  # one list of what to act on
+devpulse disk                                    # free space and quick wins
+devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktrees
+devpulse churn                                   # folders with the most file changes, and their sizes
+devpulse offenders                               # processes that keep causing trouble
+devpulse rules                                   # actions DevPulse does without asking
+devpulse timeline --png chart.png                # 24 h chart of memory, swap and disk
 ```
 
 `status` and `watch` include battery — percent, AC state, time-to-empty,
@@ -377,6 +417,9 @@ DevPulse is a native Swift app that runs in your menu bar. It uses:
 # Build and install (dev mode, ad-hoc signing)
 bash build.sh
 
+# Unit tests (with only the Command Line Tools, this uses an XCTest stand-in)
+scripts/test.sh [filter]
+
 # Release build (with Developer ID)
 DEVELOPER_ID="Developer ID Application: ..." bash release.sh
 ```
@@ -398,6 +441,15 @@ DevPulse/Sources/
   CleanupActions.swift     — Quick Clean, smart cleanup, dev artifact scanner
   SessionProfiles.swift    — Session profile detection, switching, learning
   Preferences.swift        — App preferences and settings storage
+  DiskWatch.swift          — Free disk space, quick wins, the disk prompt
+  FileSizer.swift          — Clone- and snapshot-aware sizes (what a delete frees now)
+  OwnerPrune.swift         — Each tool's own cache prune, with a busy check
+  DiskFinds.swift          — Cleanup recommendations: leftover folders, large old files, /tmp, tool browsers, Node versions
+  WorktreeCleanup.swift    — Finds and removes merged or idle git worktrees
+  ChurnWatch.swift         — File changes and sizes per folder, and fseventsd growth
+  OffenderLog.swift        — Repeat offenders and their usual fix
+  StandingRules.swift      — "Always" rules learned from your answers
+  TimelineChart.swift      — The 24 h chart (Swift Charts)
   ProfileSettingsView.swift — Settings panel UI
   TimelineStore.swift      — Memory timeline recording and event detection
 ```

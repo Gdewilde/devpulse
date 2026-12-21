@@ -11,6 +11,18 @@ struct PopoverView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HeaderSection(state: state, onAction: onAction)
 
+                if let chart = state.timelineChart, chart.points.count >= 2 {
+                    Divider().padding(.horizontal, 16)
+                    Button { onAction(.showTimeline) } label: {
+                        TimelineChartView(data: chart, compact: true)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help("Open the timeline with the list of events")
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                }
+
                 if state.ollamaStatus?.isRunning == true || state.aiMemoryBudget != nil {
                     Divider().padding(.horizontal, 16)
                     AIMemorySection(state: state, onAction: onAction)
@@ -54,6 +66,11 @@ struct PopoverView: View {
                     PortSection(state: state, onAction: onAction)
                 }
 
+                if DiskWatchSection.isVisible(state) {
+                    Divider().padding(.horizontal, 16)
+                    DiskWatchSection(state: state, onAction: onAction)
+                }
+
                 if let artifacts = state.devArtifactScan, artifacts.totalMB >= 100 {
                     Divider().padding(.horizontal, 16)
                     DevArtifactSection(state: state, onAction: onAction)
@@ -87,8 +104,8 @@ struct PopoverView: View {
                 FooterSection(state: state, onAction: onAction)
             }
         }
-        .frame(width: 340)
-        .frame(maxHeight: 580)
+        .frame(width: 360)
+        .frame(maxHeight: 620)
     }
 
     private var hasOverhead: Bool {
@@ -104,55 +121,10 @@ struct HeaderSection: View {
     var onAction: (AppAction) -> Void = { _ in }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Big memory readout
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(Int(state.stats.usedGB))")
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
-                    .foregroundStyle(.primary)
-                Text("/ \(Int(state.stats.totalGB)) GB")
-                    .font(.system(size: 14))
-                    .foregroundStyle(.tertiary)
-                Spacer()
-                Text("\(Int(state.stats.usedPercent))%")
-                    .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(pctColor)
-            }
-
-            // Usage bar
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(.quaternary)
-                        .frame(height: 6)
-                    RoundedRectangle(cornerRadius: 3)
-                        .fill(barGradient)
-                        .frame(width: geo.size.width * CGFloat(min(state.stats.usedPercent, 100) / 100), height: 6)
-                }
-            }
-            .frame(height: 6)
-
-            // Stats chips
-            HStack(spacing: 12) {
-                StatChip(label: "Free", value: fmt(state.stats.freeGB))
-                StatChip(label: "Compressed", value: fmt(state.stats.compressedGB))
-                StatChip(label: "Swap", value: swapText, accent: swapColor)
-                if let gpu = state.gpuMemory {
-                    StatChip(label: "GPU (VRAM)", value: gpu.allocatedFormatted)
-                }
-            }
-            HStack(spacing: 12) {
-                if let ssd = state.ssdHealth, ssd.available {
-                    StatChip(label: "SSD Written", value: ssd.dataWrittenFormatted)
-                }
-                if let gpu = state.gpuMemory {
-                    StatChip(label: "GPU Avail for AI", value: gpu.availableForAIFormatted)
-                }
-                if let b = state.battery {
-                    StatChip(label: batteryLabel(b), value: batteryValue(b), accent: batteryColor(b))
-                }
-            }
-            .padding(.top, 4)
+        VStack(alignment: .leading, spacing: 0) {
+            HeroSection(state: state, onAction: onAction)
+            VitalsGrid(state: state)
+            AICapacityCard(state: state, onAction: onAction)
 
             // Memory Guardrail status — surfaces when under pressure (or after
             // it has acted) so you can see whether auto-kill is armed and what
@@ -165,13 +137,14 @@ struct HeaderSection: View {
                             .foregroundStyle(guardColor)
                         VStack(alignment: .leading, spacing: 1) {
                             Text(guardTitle)
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 12, weight: .semibold))
                                 .foregroundStyle(.primary)
                             if let detail = guardDetail {
                                 Text(detail)
-                                    .font(.system(size: 10))
+                                    .font(.system(size: 11))
                                     .foregroundStyle(.secondary)
-                                    .lineLimit(1)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         Spacer()
@@ -179,19 +152,17 @@ struct HeaderSection: View {
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.tertiary)
                     }
-                    .padding(.vertical, 6)
+                    .padding(.vertical, 8)
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity)
-                    .background(guardColor.opacity(0.12))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(guardColor.opacity(0.12)))
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.top, 6)
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 12)
     }
 
     // MARK: - Guardrail status
@@ -220,14 +191,14 @@ struct HeaderSection: View {
         if prefs.guardrailAutoKill {
             let verb = prefs.guardrailPauseInsteadOfKill ? "auto-pause" : "ask to kill"
             return guardCritical
-                ? "Guardrail armed — acting on critical pressure"
-                : "Guardrail armed — \(verb) at critical pressure"
+                ? "Guardrail on: acting on critical pressure"
+                : "Guardrail on: \(verb) at critical pressure"
         }
         return "Guardrail: warn only"
     }
 
     private var guardDetail: String? {
-        if let event = state.lastGuardrailEvent { return event }
+        if let event = state.lastGuardrailEvent { return Self.shortEvent(event) }
         if !prefs.memoryGuardrailEnabled { return "Tap to enable swap-death protection" }
         if prefs.guardrailAutoKill, prefs.guardrailPauseAgentJobs,
            let job = state.agentJobs.allJobs.filter({ $0.rssMB >= 1024 && !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
@@ -237,6 +208,15 @@ struct HeaderSection: View {
             return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
         }
         return "Tap to let DevPulse offer help at critical pressure"
+    }
+
+    /// Makes a guardrail message fit in two lines: drops the agent details in
+    /// parentheses ("(codex · review)") and the "node " prefix of a job label.
+    static func shortEvent(_ text: String) -> String {
+        var t = text.replacingOccurrences(of: #"\s*\([^()]*·[^()]*\)"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"^(Paused|Killed|Stopped) node "#, with: "$1 ", options: .regularExpression)
+        t = t.replacingOccurrences(of: " — critical pressure", with: " at critical pressure")
+        return t
     }
 
     private var pctColor: Color {
@@ -310,6 +290,7 @@ struct ProcessSection: View {
                 ProcessRow(
                     proc: proc,
                     chromeStats: proc.name == "Chrome" ? state.chromeStats : nil,
+                    chromeTabs: proc.name == "Chrome" ? state.chromeTabs : nil,
                     isPaused: !state.pausedPids.isDisjoint(with: proc.pids),
                     onAction: onAction
                 )
@@ -322,6 +303,7 @@ struct ProcessSection: View {
 struct ProcessRow: View {
     let proc: ProcessInfo_Memory
     let chromeStats: ChromeStats?
+    var chromeTabs: [ChromeTab]? = nil
     var isPaused: Bool = false
     var onAction: (AppAction) -> Void
     @State private var expanded = false
@@ -367,7 +349,7 @@ struct ProcessRow: View {
                 VStack(alignment: .leading, spacing: 0) {
                     // Chrome-specific detail
                     if let chrome = chromeStats {
-                        ChromeDetail(chrome: chrome, onAction: onAction)
+                        ChromeDetail(chrome: chrome, tabs: chromeTabs, onAction: onAction)
                     }
 
                     // Process type breakdown
@@ -559,6 +541,8 @@ struct PausedBadge: View {
 
 struct ChromeDetail: View {
     let chrome: ChromeStats
+    /// From the DevPulse Tabs extension. nil: not connected.
+    var tabs: [ChromeTab]? = nil
     var onAction: (AppAction) -> Void
 
     var body: some View {
@@ -596,6 +580,16 @@ struct ChromeDetail: View {
 
             // Chrome-specific actions
             HStack(spacing: 12) {
+                if let tabs {
+                    let idle = TabSuspend.candidates(tabs).count
+                    if idle > 0 {
+                        Button("Suspend \(idle) idle tabs") { onAction(.suspendIdleTabs) }
+                            .help("Chrome's own discard for tabs not used for 2 hours. History and scroll position stay; a click reloads the tab.")
+                    }
+                } else {
+                    Button("Set up tab suspend") { onAction(.setupChromeTabs) }
+                        .help("Installs the DevPulse Tabs extension. It has no site access and cannot read pages.")
+                }
                 Button("Task Manager") { onAction(.chromeTaskManager) }
                 Button("Memory Saver") { onAction(.chromeMemorySaver) }
             }
@@ -644,13 +638,22 @@ struct OverheadSection: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionLabel("Overhead")
 
-            if let docker = state.dockerStats {
+            if let docker = state.dockerStats, docker.notAnswering {
                 OverheadRow(
                     icon: "shippingbox",
-                    text: docker.isIdle
+                    text: "Docker Desktop does not answer (\(docker.vmFormatted) reserved)",
+                    actionLabel: "Restart…",
+                    action: { onAction(.restartHungDocker) }
+                )
+            } else if let docker = state.dockerStats {
+                OverheadRow(
+                    icon: "shippingbox",
+                    text: !docker.statsKnown
+                        ? "Docker VM, \(docker.vmFormatted) reserved"
+                        : docker.isIdle
                         ? "Docker idle, \(docker.vmFormatted) reserved"
                         : "\(docker.containerCount) containers using \(docker.containerFormatted)",
-                    actionLabel: docker.wasteMB > 500 || docker.isIdle ? "Restart VM" : nil,
+                    actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM" : nil,
                     action: { onAction(.restartDockerVM) }
                 )
                 // OrbStack suggestion when Docker waste is chronic
@@ -964,7 +967,7 @@ struct AlternativesSection: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    SectionLabel("Lighter Alternatives")
+                    SectionLabel("Lighter alternatives")
                     Spacer()
                     Text("save \(formatMBAlt(totalSavings))")
                         .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1252,7 +1255,7 @@ struct DevArtifactSection: View {
                     withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
                 } label: {
                     HStack(spacing: 4) {
-                        SectionLabel("Dev Disk Usage")
+                        SectionLabel("Dev disk usage")
                         Spacer()
                         Text(scan.totalFormatted)
                             .font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1400,7 +1403,7 @@ struct AIMemorySection: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    SectionLabel("AI Memory")
+                    SectionLabel("AI memory")
                     if let ollama = state.ollamaStatus, ollama.isRunning {
                         Text("\(ollama.loadedModels.count) model\(ollama.loadedModels.count == 1 ? "" : "s")")
                             .font(.system(size: 9))
@@ -1956,7 +1959,7 @@ struct CanIRunSection: View {
                 withAnimation(.easeInOut(duration: 0.2)) { expanded.toggle() }
             } label: {
                 HStack(spacing: 4) {
-                    SectionLabel("Can I Run AI Models?")
+                    SectionLabel("Models you can run")
                     Spacer()
                     Image(systemName: "chevron.right")
                         .font(.system(size: 8, weight: .bold))
@@ -2513,12 +2516,10 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(text)
-            .font(.system(size: 10, weight: .semibold))
-            .foregroundStyle(.tertiary)
-            .textCase(.uppercase)
-            .tracking(0.5)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.primary)
             .padding(.horizontal, 16)
-            .padding(.top, 10)
+            .padding(.top, 12)
             .padding(.bottom, 4)
     }
 }
@@ -2884,6 +2885,13 @@ enum AppAction {
     case quit(ProcessInfo_Memory)
     case forceQuit(ProcessInfo_Memory)
     case killPids([Int32], label: String)
+    /// End these agent sessions after a dialog that names each one.
+    /// With idleOnly, a session that works again by then is skipped.
+    case endAgentSessions([PressurePlanner.AgentSessionUsage], idleOnly: Bool)
+    /// Discard Chrome tabs not used for 2 h, through the DevPulse Tabs extension.
+    case suspendIdleTabs
+    /// Install the extension files and the native messaging host, then guide "Load unpacked".
+    case setupChromeTabs
     /// SIGSTOP these pids and their descendants (safety-checked).
     case pauseProcesses([Int32], label: String)
     /// SIGCONT these pids and their descendants.
@@ -2895,6 +2903,7 @@ enum AppAction {
     case autoFix
     case quickClean
     case restartDockerVM
+    case restartHungDocker
     case toggleAutoOptimizer
     case openURL(String)
     case chromeTaskManager
@@ -2920,6 +2929,9 @@ enum AppAction {
     case killPort(Int32, label: String)
     case cleanArtifacts([DevArtifact])
     case debugWeeklySummary
+    /// Remove the git worktrees that can go (after a confirm).
+    case removeWorktrees
+    case showChurn
     case quitApp
 }
 
@@ -2928,4 +2940,80 @@ enum AppAction {
 private func fmt(_ gb: Double) -> String { String(format: "%.1f GB", gb) }
 private func fmtMB(_ mb: Int) -> String {
     mb >= 1024 ? String(format: "%.1f GB", Double(mb) / 1024) : "\(mb) MB"
+}
+
+// MARK: - Disk watch: worktrees and file changes
+
+struct DiskWatchSection: View {
+    @ObservedObject var state: AppState
+    var onAction: (AppAction) -> Void
+
+    /// Shown when worktrees can go, or when one folder changes a lot.
+    static func isVisible(_ state: AppState) -> Bool {
+        (state.worktreeSummary?.removable ?? 0) > 0 || (state.topChurn?.count ?? 0) >= 1000 || state.topGrowth != nil
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionLabel("Disk watch")
+            if let w = state.worktreeSummary, w.removable > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(w.removable) of \(w.total) worktrees can go")
+                            .font(.system(size: 11))
+                        Text("All work in commits · \(formatMB(w.mb))")
+                            .font(.system(size: 9)).foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    Button("Remove…") { onAction(.removeWorktrees) }
+                        .controlSize(.small)
+                }
+            }
+            if let g = state.topGrowth {
+                Button { onAction(.showChurn) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.badge.plus")
+                            .font(.system(size: 10)).foregroundStyle(.orange).frame(width: 14)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Grows fast: \(shortPath(g.group))")
+                                .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                            Text(String(format: "+%@ in %.1f h · %@ now", formatMB(g.growthMB), g.hours, formatMB(g.mb))
+                                 + (ChurnRules.describe(g.group).map { " · \($0)" } ?? ""))
+                                .font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("This folder takes the disk space. Copy the command that shows more: devpulse churn")
+            }
+            if let c = state.topChurn, c.count >= 1000, c.group != state.topGrowth?.group {
+                Button { onAction(.showChurn) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Most file changes: \(shortPath(c.group))")
+                                .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                            Text("\(c.count) changes in the last hour\(c.kind.map { " · \($0)" } ?? "")")
+                                .font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("fseventsd records each file change. Copy the command that shows more: devpulse churn")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func shortPath(_ group: String) -> String {
+        group.hasPrefix("~/Apps/") ? String(group.dropFirst(7)) : group
+    }
 }

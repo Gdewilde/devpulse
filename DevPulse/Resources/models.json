@@ -1449,5 +1449,787 @@
       "Reasoning mode produces longer outputs \u2014 bump context budget accordingly",
       "Easiest path: download the GGUF from Hugging Face and run via llama.cpp"
     ]
+  },
+  {
+    "name": "gpt-oss 20B",
+    "slug": "gpt-oss-20b",
+    "provider": "OpenAI",
+    "description": "OpenAI's small open-weight reasoning model. MoE: 21B total, 3.6B active per token, shipped in MXFP4.",
+    "parameters": "21B",
+    "parametersBn": 21,
+    "activeParameters": "3.6B",
+    "architecture": "moe",
+    "contextWindow": "128K",
+    "contextTokens": 131072,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "reasoning",
+      "tool-use"
+    ],
+    "quantizations": [
+      {
+        "format": "MXFP4",
+        "bits": 4,
+        "vram": "14.0 GB",
+        "vramGb": 14.0,
+        "quality": "Good"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 24,
+    "releaseDate": "2025-08",
+    "ollamaTag": "gpt-oss:20b",
+    "tips": [
+      "Fits a 24 GB Mac with a lean stack",
+      "Only 3.6B active parameters, so it is fast for its size",
+      "Ships in MXFP4 (4-bit) \u2014 there is no Q4_K_M build"
+    ]
+  },
+  {
+    "name": "gpt-oss 120B",
+    "slug": "gpt-oss-120b",
+    "provider": "OpenAI",
+    "description": "OpenAI's large open-weight reasoning model. MoE: 117B total, 5.1B active per token, shipped in MXFP4.",
+    "parameters": "117B",
+    "parametersBn": 117,
+    "activeParameters": "5.1B",
+    "architecture": "moe",
+    "contextWindow": "128K",
+    "contextTokens": 131072,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "reasoning",
+      "tool-use"
+    ],
+    "quantizations": [
+      {
+        "format": "MXFP4",
+        "bits": 4,
+        "vram": "65.0 GB",
+        "vramGb": 65.0,
+        "quality": "Good"
+      }
+    ],
+    "minRamGb": 96,
+    "recommendedRamGb": 128,
+    "releaseDate": "2025-08",
+    "ollamaTag": "gpt-oss:120b",
+    "tips": [
+      "Needs a 96 GB+ Mac, or two 64 GB Mac minis",
+      "5.1B active parameters: fast once it fits",
+      "A strong default for a two-Mac cluster"
+    ]
+  },
+  {
+    "name": "Qwen 3.6 27B",
+    "slug": "qwen3.6-27b",
+    "provider": "Alibaba",
+    "description": "Dense 27.8B Qwen model with vision and a 256K context window.",
+    "parameters": "27.8B",
+    "parametersBn": 27.8,
+    "architecture": "dense",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "code",
+      "vision",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "17.0 GB",
+        "vramGb": 17.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "30 GB",
+        "vramGb": 29.5,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-04",
+    "ollamaTag": "qwen3.6:27b-q4_K_M",
+    "tips": [
+      "Fits a 32 GB Mac with a lean stack",
+      "Dense model: tok/s follows memory bandwidth directly"
+    ]
+  },
+  {
+    "name": "Qwen 3.6 35B-A3B (MoE)",
+    "slug": "qwen3.6-35b-a3b",
+    "provider": "Alibaba",
+    "description": "MoE: 35B total, 3B active per token. Vision, tool use, 256K context.",
+    "parameters": "35B",
+    "parametersBn": 35,
+    "activeParameters": "3B",
+    "architecture": "moe",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "code",
+      "vision",
+      "tool-use",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "24.0 GB",
+        "vramGb": 24.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "37 GB",
+        "vramGb": 37.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 32,
+    "recommendedRamGb": 36,
+    "releaseDate": "2026-04",
+    "ollamaTag": "qwen3.6:35b-a3b-q4_K_M",
+    "tips": [
+      "3B active parameters: much faster than a dense 35B",
+      "Fits a 32 GB Mac only with almost everything closed; 48 GB is comfortable"
+    ]
+  },
+  {
+    "name": "Qwen 3.8 27B",
+    "slug": "qwen3.8-27b",
+    "provider": "Alibaba",
+    "description": "Dense 27.8B Qwen model with vision and a 256K context window.",
+    "parameters": "27.8B",
+    "parametersBn": 27.8,
+    "architecture": "dense",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "code",
+      "vision",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "18.0 GB",
+        "vramGb": 18.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "30 GB",
+        "vramGb": 29.5,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-08",
+    "ollamaTag": "qwen3.8:27b-q4_K_M",
+    "tips": [
+      "Fits a 32 GB Mac with a lean stack",
+      "Apple used this model for its MLX distributed benchmarks (Oct 2026)"
+    ]
+  },
+  {
+    "name": "Qwen 4 35B-A3B (MoE)",
+    "slug": "qwen4-35b-a3b",
+    "provider": "Alibaba",
+    "description": "MoE: 35B total, 3B active per token, plus a 20B n-gram embedding. Vision and video, 1M context.",
+    "parameters": "35B",
+    "parametersBn": 35,
+    "activeParameters": "3B",
+    "architecture": "moe",
+    "contextWindow": "1M",
+    "contextTokens": 1048576,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "vision",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "37.0 GB",
+        "vramGb": 37.0,
+        "quality": "Good"
+      }
+    ],
+    "minRamGb": 48,
+    "recommendedRamGb": 64,
+    "releaseDate": "2026-12",
+    "ollamaTag": "qwen4:35b-a3b-q4_K_M",
+    "tips": [
+      "The Ollama 4-bit build is 37 GB because it includes the n-gram embedding",
+      "Needs a 48 GB Mac; 64 GB for long context"
+    ]
+  },
+  {
+    "name": "Gemma 4 31B",
+    "slug": "gemma4-31b",
+    "provider": "Google",
+    "description": "Google's dense 31B Gemma 4 model with vision. Apache 2.0 licensed.",
+    "parameters": "31.3B",
+    "parametersBn": 31.3,
+    "architecture": "dense",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "vision",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "20.0 GB",
+        "vramGb": 20.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "33 GB",
+        "vramGb": 33.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-03",
+    "ollamaTag": "gemma4:31b-it-q4_K_M",
+    "tips": [
+      "The QAT build (gemma4:31b-it-qat, 19 GB) keeps more quality at 4-bit",
+      "Fits a 32 GB Mac with a lean stack"
+    ]
+  },
+  {
+    "name": "Gemma 4 26B-A4B (MoE)",
+    "slug": "gemma4-26b-a4b",
+    "provider": "Google",
+    "description": "MoE: 25.8B total, 3.8B active per token. Vision, 256K context.",
+    "parameters": "25.8B",
+    "parametersBn": 25.8,
+    "activeParameters": "3.8B",
+    "architecture": "moe",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "vision",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "18.0 GB",
+        "vramGb": 18.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "28 GB",
+        "vramGb": 27.5,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-03",
+    "ollamaTag": "gemma4:26b-a4b-it-q4_K_M",
+    "tips": [
+      "Fast for its size: 3.8B active parameters",
+      "The QAT build is 16 GB"
+    ]
+  },
+  {
+    "name": "Gemma 4 12B",
+    "slug": "gemma4-12b",
+    "provider": "Google",
+    "description": "Dense 12B Gemma 4 model with vision and audio input.",
+    "parameters": "12B",
+    "parametersBn": 12,
+    "architecture": "dense",
+    "contextWindow": "128K",
+    "contextTokens": 131072,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "vision",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "8.0 GB",
+        "vramGb": 8.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "13 GB",
+        "vramGb": 12.7,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 16,
+    "recommendedRamGb": 16,
+    "releaseDate": "2026-05",
+    "ollamaTag": "gemma4:12b-it-q4_K_M",
+    "tips": [
+      "Runs on a 16 GB Mac",
+      "The QAT build is 7.2 GB"
+    ]
+  },
+  {
+    "name": "Meta Muse Glimmer 30B",
+    "slug": "muse-glimmer-30b",
+    "provider": "Meta",
+    "description": "Meta's dense 30B open model with vision, from the Muse family that followed Llama.",
+    "parameters": "29.6B",
+    "parametersBn": 29.6,
+    "architecture": "dense",
+    "contextWindow": "128K",
+    "contextTokens": 131072,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "vision"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "18.0 GB",
+        "vramGb": 18.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "32 GB",
+        "vramGb": 31.5,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-08",
+    "ollamaTag": "muse-glimmer:30b-q4_K_M",
+    "tips": [
+      "Fits a 32 GB Mac with a lean stack",
+      "Apache 2.0, unlike the Llama licenses"
+    ]
+  },
+  {
+    "name": "GLM-4.7 Flash (MoE)",
+    "slug": "glm-4.7-flash",
+    "provider": "Zhipu AI",
+    "description": "MoE: 30B total, 3B active per token, 200K context.",
+    "parameters": "30B",
+    "parametersBn": 30,
+    "activeParameters": "3B",
+    "architecture": "moe",
+    "contextWindow": "198K",
+    "contextTokens": 202752,
+    "license": "MIT",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "code"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "19.0 GB",
+        "vramGb": 19.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "32 GB",
+        "vramGb": 32.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-01",
+    "ollamaTag": "glm-4.7-flash:q4_K_M",
+    "tips": [
+      "3B active parameters: fast on any 32 GB Mac",
+      "MIT licensed"
+    ]
+  },
+  {
+    "name": "Nemotron 3.5 Lightning 30B-A3B",
+    "slug": "nemotron-3.5-lightning",
+    "provider": "NVIDIA",
+    "description": "Hybrid Mamba-2 + MoE model: 30B total, 3B active per token, 256K context.",
+    "parameters": "30B",
+    "parametersBn": 30,
+    "activeParameters": "3B",
+    "architecture": "moe",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "NVIDIA OpenMDW-1.1",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "25.0 GB",
+        "vramGb": 25.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "32 GB",
+        "vramGb": 32.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 32,
+    "recommendedRamGb": 48,
+    "releaseDate": "2026-08",
+    "ollamaTag": "nemotron-3.5-lightning:30b-a3b-q4_K_M",
+    "tips": [
+      "The Ollama MLX build is 19 GB, smaller than the GGUF build",
+      "Mamba layers keep long-context memory use low"
+    ]
+  },
+  {
+    "name": "Granite 4.2 30B",
+    "slug": "granite-4.2-30b",
+    "provider": "IBM",
+    "description": "IBM's dense 30B model for reasoning, code and tool use, in 12 languages.",
+    "parameters": "30B",
+    "parametersBn": 30,
+    "architecture": "dense",
+    "contextWindow": "128K",
+    "contextTokens": 131072,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "code",
+      "reasoning",
+      "tool-use",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "18.0 GB",
+        "vramGb": 18.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "32 GB",
+        "vramGb": 32.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 24,
+    "recommendedRamGb": 32,
+    "releaseDate": "2026-08",
+    "ollamaTag": "granite4.2:30b-q4_K_M",
+    "tips": [
+      "Fits a 32 GB Mac with a lean stack",
+      "IBM publishes its own MLX builds"
+    ]
+  },
+  {
+    "name": "Qwen3 Coder Next 80B-A3B",
+    "slug": "qwen3-coder-next",
+    "provider": "Alibaba",
+    "description": "Coding MoE: 80B total, 3B active per token, 256K context. Built for agentic coding.",
+    "parameters": "80B",
+    "parametersBn": 80,
+    "activeParameters": "3B",
+    "architecture": "moe",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "code",
+      "tool-use"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "52.0 GB",
+        "vramGb": 52.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "85 GB",
+        "vramGb": 85.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 64,
+    "recommendedRamGb": 96,
+    "releaseDate": "2026-01",
+    "ollamaTag": "qwen3-coder-next:q4_K_M",
+    "tips": [
+      "Needs a 64 GB Mac with a lean stack, or two 48 GB minis",
+      "3B active parameters: fast once it fits"
+    ]
+  },
+  {
+    "name": "Mistral Small 4 119B (MoE)",
+    "slug": "mistral-small-4",
+    "provider": "Mistral AI",
+    "description": "MoE: 119B total, 6.5B active per token, 1M context.",
+    "parameters": "119B",
+    "parametersBn": 119,
+    "activeParameters": "6.5B",
+    "architecture": "moe",
+    "contextWindow": "1M",
+    "contextTokens": 1048576,
+    "license": "Apache 2.0",
+    "commercial": true,
+    "capabilities": [
+      "chat"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "67.0 GB",
+        "vramGb": 67.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "126 GB",
+        "vramGb": 126.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 96,
+    "recommendedRamGb": 128,
+    "releaseDate": "2026-01",
+    "tips": [
+      "4-bit size is an estimate: no Ollama build was listed in Dec 2026",
+      "MLX builds exist on Hugging Face (mlx-community)"
+    ]
+  },
+  {
+    "name": "Mistral Medium 3.5 128B",
+    "slug": "mistral-medium-3.5",
+    "provider": "Mistral AI",
+    "description": "Dense 128B model with vision and reasoning, 256K context.",
+    "parameters": "128B",
+    "parametersBn": 128,
+    "architecture": "dense",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "Modified MIT",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "reasoning",
+      "vision"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "80.0 GB",
+        "vramGb": 80.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "136 GB",
+        "vramGb": 136.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 96,
+    "recommendedRamGb": 128,
+    "releaseDate": "2026-03",
+    "ollamaTag": "mistral-medium-3.5:128b-q4_K_M",
+    "tips": [
+      "The license has exceptions for large-revenue companies: read it before commercial use",
+      "Dense 128B: slow on one Mac; scales well on an RDMA cluster"
+    ]
+  },
+  {
+    "name": "Nemotron 3 Super 120B-A12B",
+    "slug": "nemotron-3-super",
+    "provider": "NVIDIA",
+    "description": "Hybrid Mamba-2 + LatentMoE: 120B total, 12B active per token, 256K context.",
+    "parameters": "120B",
+    "parametersBn": 120,
+    "activeParameters": "12B",
+    "architecture": "moe",
+    "contextWindow": "256K",
+    "contextTokens": 262144,
+    "license": "NVIDIA Open Model",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "reasoning",
+      "tool-use",
+      "rag",
+      "multilingual"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "87.0 GB",
+        "vramGb": 87.0,
+        "quality": "Good"
+      }
+    ],
+    "minRamGb": 128,
+    "recommendedRamGb": 192,
+    "releaseDate": "2026-03",
+    "ollamaTag": "nemotron-3-super:120b-a12b-q4_K_M",
+    "tips": [
+      "The Ollama 4-bit build is 87 GB: needs a 128 GB Mac or a cluster"
+    ]
+  },
+  {
+    "name": "DeepSeek V4 Flash",
+    "slug": "deepseek-v4-flash",
+    "provider": "DeepSeek",
+    "description": "MoE: 284B total, 13B active per token, 1M context.",
+    "parameters": "284B",
+    "parametersBn": 284,
+    "activeParameters": "13B",
+    "architecture": "moe",
+    "contextWindow": "1M",
+    "contextTokens": 1048576,
+    "license": "MIT",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "reasoning"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "160.0 GB",
+        "vramGb": 160.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "301 GB",
+        "vramGb": 301.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 192,
+    "recommendedRamGb": 256,
+    "releaseDate": "2026-04",
+    "tips": [
+      "4-bit size is an estimate: no local Ollama build was listed in Dec 2026",
+      "Fits a 256 GB Mac Studio or four 64 GB Mac minis (tight)",
+      "MLX builds exist on Hugging Face (mlx-community)"
+    ]
+  },
+  {
+    "name": "GLM-5.2",
+    "slug": "glm-5.2",
+    "provider": "Zhipu AI",
+    "description": "Large MoE model (~753B total) for long agentic tasks, 1M context.",
+    "parameters": "753B",
+    "parametersBn": 753,
+    "architecture": "moe",
+    "contextWindow": "1M",
+    "contextTokens": 1048576,
+    "license": "MIT",
+    "commercial": true,
+    "capabilities": [
+      "chat",
+      "code",
+      "tool-use"
+    ],
+    "quantizations": [
+      {
+        "format": "Q4_K_M",
+        "bits": 4,
+        "vram": "420.0 GB",
+        "vramGb": 420.0,
+        "quality": "Good"
+      },
+      {
+        "format": "Q8_0",
+        "bits": 8,
+        "vram": "798 GB",
+        "vramGb": 798.0,
+        "quality": "Excellent"
+      }
+    ],
+    "minRamGb": 512,
+    "recommendedRamGb": 1024,
+    "releaseDate": "2026-06",
+    "tips": [
+      "4-bit size is an estimate",
+      "Needs a 512 GB Mac Studio or a Mac Studio cluster",
+      "Ollama lists only a cloud tag (glm-5.2:cloud)"
+    ]
   }
 ]

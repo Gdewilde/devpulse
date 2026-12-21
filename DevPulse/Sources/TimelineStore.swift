@@ -12,6 +12,7 @@ struct TimelinePoint {
     let compressedMB: Int
     let topProcess: String
     let topProcessMB: Int
+    var diskFreeMB: Int? = nil
 }
 
 struct TimelineEvent {
@@ -80,13 +81,15 @@ class TimelineStore {
                 detail TEXT
             )
         """)
+        // Added in v1.8: free disk space. Fails harmlessly when the column exists.
+        exec("ALTER TABLE snapshots ADD COLUMN disk_free_mb INTEGER")
         exec("CREATE INDEX IF NOT EXISTS idx_snapshots_ts ON snapshots(timestamp)")
         exec("CREATE INDEX IF NOT EXISTS idx_events_ts ON events(timestamp)")
     }
 
     // MARK: - Recording
 
-    func recordSnapshot(stats: MemoryStats, topProcess: ProcessInfo_Memory?) {
+    func recordSnapshot(stats: MemoryStats, topProcess: ProcessInfo_Memory?, diskFreeMB: Int? = nil) {
         let ts = Date().timeIntervalSince1970
         let usedMB = Int(stats.usedGB * 1024)
         let swapMB = Int(stats.swapUsedGB * 1024)
@@ -95,7 +98,8 @@ class TimelineStore {
         let procMB = topProcess?.memoryMB ?? 0
 
         exec("""
-            INSERT OR REPLACE INTO snapshots VALUES (\(ts), \(usedMB), \(swapMB), \(compressedMB), '\(sanitize(procName))', \(procMB))
+            INSERT OR REPLACE INTO snapshots (timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb, disk_free_mb)
+            VALUES (\(ts), \(usedMB), \(swapMB), \(compressedMB), '\(sanitize(procName))', \(procMB), \(diskFreeMB.map(String.init) ?? "NULL"))
         """)
     }
 
@@ -153,7 +157,7 @@ class TimelineStore {
         var results: [TimelinePoint] = []
 
         var stmt: OpaquePointer?
-        let query = "SELECT timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb FROM snapshots WHERE timestamp > \(cutoff) ORDER BY timestamp"
+        let query = "SELECT timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb, disk_free_mb FROM snapshots WHERE timestamp > \(cutoff) ORDER BY timestamp"
 
         if sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK {
             while sqlite3_step(stmt) == SQLITE_ROW {
@@ -163,11 +167,12 @@ class TimelineStore {
                 let compressed = Int(sqlite3_column_int(stmt, 3))
                 let proc = String(cString: sqlite3_column_text(stmt, 4))
                 let procMB = Int(sqlite3_column_int(stmt, 5))
+                let disk: Int? = sqlite3_column_type(stmt, 6) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 6))
 
                 results.append(TimelinePoint(
                     timestamp: Date(timeIntervalSince1970: ts),
                     usedMB: used, swapMB: swap, compressedMB: compressed,
-                    topProcess: proc, topProcessMB: procMB
+                    topProcess: proc, topProcessMB: procMB, diskFreeMB: disk
                 ))
             }
         }

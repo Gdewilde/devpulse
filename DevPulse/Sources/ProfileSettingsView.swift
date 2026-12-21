@@ -192,6 +192,8 @@ struct OptimizerSettingsTab: View {
 
                     RestartHelperRow()
                         .padding(.leading, 20)
+                    StandingRulesRow()
+                        .padding(.leading, 20)
 
                     // Protected apps the guardrail must never kill.
                     Text("Never kill these, even as a last resort (in addition to system processes):")
@@ -776,5 +778,38 @@ private struct RestartHelperRow: View {
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// The actions DevPulse does without asking, because the user chose
+/// "Always" in a prompt. Each one can be removed here.
+private struct StandingRulesRow: View {
+    @State private var rules = StandingRules.shared.rules
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if rules.isEmpty {
+                Text("No standing rules. After you give the same yes \(StandingRuleLogic.yesInARow) times in a row, the prompt offers \"Always\" (daemon restarts and safe cache cleanup only).")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("DevPulse does these without asking, and sends a notice each time:")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                ForEach(rules, id: \.key) { r in
+                    HStack {
+                        Text("\(r.label) (\(r.runs)×)")
+                            .font(.system(size: 11))
+                        Spacer()
+                        Button("Remove") {
+                            StandingRules.shared.remove(r.key)
+                            rules = StandingRules.shared.rules
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { rules = StandingRules.shared.rules }
     }
 }
