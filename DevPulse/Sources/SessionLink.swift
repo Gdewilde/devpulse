@@ -1,0 +1,133 @@
+import AppKit
+import Foundation
+
+// MARK: - Where an agent session runs, and a way to show it
+//
+// Orca runs agents in its own terminals. `orca terminal list --json` gives
+// each terminal's worktree, tab title and last output time, but no PID. An
+// agent works in its worktree, so DevPulse matches a session to an Orca
+// terminal by its folder, when exactly one terminal has that folder.
+// `orca terminal switch --terminal <handle>` then shows that terminal.
+// Outside Orca, DevPulse brings forward the app that started the session
+// (Ghostty, Terminal, iTerm, VS Code…): no terminal app here lets another
+// app pick a tab.
+
+struct OrcaTerminal: Equatable {
+    let handle: String
+    let worktreePath: String
+    let title: String
+    let lastOutputAt: Date?
+}
+
+enum OrcaRules {
+    /// Parse `orca terminal list --json`.
+    static func parseTerminals(_ data: Data) -> [OrcaTerminal] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = root["result"] as? [String: Any],
+              let list = result["terminals"] as? [[String: Any]] else { return [] }
+        return list.compactMap { t in
+            guard let h = t["handle"] as? String, let p = t["worktreePath"] as? String,
+                  (t["orphaned"] as? Bool) != true else { return nil }
+            let last = (t["lastOutputAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
+            return OrcaTerminal(handle: h, worktreePath: p, title: cleanTitle(t["title"] as? String ?? ""), lastOutputAt: last)
+        }
+    }
+
+    /// Orca puts a spinner (braille signs, ✳) before the title of a working
+    /// agent. Drop it, so the title stays the same while it works.
+    static func cleanTitle(_ t: String) -> String {
+        String(t.drop { c in
+            c.unicodeScalars.allSatisfy { (0x2800...0x28FF).contains($0.value) || $0 == "✳" || $0 == "·" || $0 == "*" }
+                || c.isWhitespace
+        })
+    }
+
+    /// The one terminal whose worktree is `cwd` or holds it. Nil when none or
+    /// more than one: a wrong link is worse than none.
+    static func match(cwd: String, in terminals: [OrcaTerminal]) -> OrcaTerminal? {
+        let hits = terminals.filter { cwd == $0.worktreePath || cwd.hasPrefix($0.worktreePath + "/") }
+        // The deepest worktree wins (a worktree inside another's folder).
+        let deepest = hits.map(\.worktreePath.count).max()
+        let best = hits.filter { $0.worktreePath.count == deepest }
+        return best.count == 1 ? best[0] : nil
+    }
+
+    /// A handle Orca issued: letters, digits, `_` and `-` only, so it is
+    /// safe as one argument.
+    static func validHandle(_ h: String) -> Bool {
+        !h.isEmpty && h.count < 200 && h.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
+    }
+}
+
+enum SessionLink {
+    static let orcaPaths = ["/usr/local/bin/orca", "/opt/homebrew/bin/orca", NSHomeDirectory() + "/.local/bin/orca"]
+
+    private static let lock = NSLock()
+    private static var cache: (at: Date, list: [OrcaTerminal])?
+
+    /// Orca's live terminals, at most 30 s old. Empty when Orca does not run.
+    static func orcaTerminals(now: Date = Date()) -> [OrcaTerminal] {
+        lock.lock()
+        if let c = cache, now.timeIntervalSince(c.at) < 30 { lock.unlock(); return c.list }
+        lock.unlock()
+        var list: [OrcaTerminal] = []
+        if NSRunningApplication.runningApplications(withBundleIdentifier: "com.stablyai.orca").isEmpty == false
+            || !runTool("/usr/bin/pgrep", ["-x", "Orca"]).isEmpty,
+           let orca = orcaPaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            list = OrcaRules.parseTerminals(Data(runToolLimited(orca, ["terminal", "list", "--json"], seconds: 5).utf8))
+        }
+        lock.lock(); cache = (now, list); lock.unlock()
+        return list
+    }
+
+    /// Show the session: its Orca terminal, or the app that started it.
+    /// Returns what it did, for the log and the CLI.
+    @discardableResult
+    static func show(_ s: PressurePlanner.AgentSessionUsage) -> String {
+        if let h = s.orcaHandle, OrcaRules.validHandle(h),
+           let orca = orcaPaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) {
+            _ = runToolLimited(orca, ["terminal", "switch", "--terminal", h], seconds: 5)
+            if let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.stablyai.orca").first {
+                app.activate()
+            } else {
+                _ = runToolLimited("/usr/bin/open", ["-a", "Orca"], seconds: 5)
+            }
+            return "Orca terminal \(s.orcaTitle ?? h)"
+        }
+        if let app = hostApp(of: s.pid) {
+            app.activate()
+            return app.localizedName ?? "its app"
+        }
+        return "nothing: no app found for PID \(s.pid)"
+    }
+
+    /// The first GUI app above `pid` in the process tree.
+    static func hostApp(of pid: Int32) -> NSRunningApplication? {
+        let rows = readPSTable()
+        let byPid = Dictionary(rows.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+        var cur = byPid[pid]?.ppid ?? 0
+        var hops = 0
+        while cur > 1, hops < 64 {
+            if let app = NSRunningApplication(processIdentifier: cur), app.activationPolicy == .regular { return app }
+            cur = byPid[cur]?.ppid ?? 0
+            hops += 1
+        }
+        return nil
+    }
+
+    /// Run a tool; stop it after `seconds`. Returns stdout.
+    static func runToolLimited(_ path: String, _ args: [String], seconds: Double) -> String {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: path)
+        p.arguments = args
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        p.standardInput = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        killAfter(p, seconds: seconds)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(decoding: data, as: UTF8.self)
+    }
+}

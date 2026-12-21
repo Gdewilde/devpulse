@@ -3,9 +3,10 @@ import Foundation
 // MARK: - Owner prune commands
 //
 // A tool knows its own cache best. `pnpm store prune` removes only the
-// packages no project links to; deleting the store folder breaks every
-// node_modules that links into it. So DevPulse runs each tool's own prune
-// command, never `rm` on the folder. Each command:
+// packages no project links to. Deleting the store folder frees little (its
+// files share their blocks with node_modules through clones or hard links),
+// and the next install downloads everything again. So DevPulse runs each
+// tool's own prune command, never `rm` on the folder. Each command:
 //   - runs only when that tool is not working (an install that runs during a
 //     prune can fail or leave a broken cache),
 //   - keeps what is in use or recent (Docker: build cache of the last 7 days;
@@ -132,6 +133,10 @@ struct PruneResult {
 }
 
 enum PruneRules {
+    /// The prunes in the disk watch's safe clean. Docker and the package
+    /// caches (npm, pnpm, Yarn, Bun, Homebrew, pip) have their own quick win.
+    static let autoIDs: Set<String> = ["uv", "go", "simulators"]
+
     /// The folders to search for a tool, after PATH.
     static func searchDirs(home: String, path: String?) -> [String] {
         var dirs = (path ?? "").split(separator: ":").map(String.init)
