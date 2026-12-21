@@ -42,6 +42,8 @@ class AppState: ObservableObject {
     @Published var agentJobs: AgentJobsReport = .empty
     /// Each agent CLI session with its memory, CPU and idle time.
     @Published var agentSessions: [PressurePlanner.AgentSessionUsage] = []
+    /// Chrome tabs from the DevPulse Tabs extension. nil: not connected.
+    @Published var chromeTabs: [ChromeTab]? = nil
     /// Pids DevPulse paused that are still stopped (from paused.json, verified live).
     @Published var pausedPids: Set<Int32> = []
     /// Last pause/resume outcome, shown under the Agent jobs section.
