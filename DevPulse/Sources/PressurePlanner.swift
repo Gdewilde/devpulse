@@ -78,6 +78,8 @@ enum PressurePlanner {
         /// The Orca terminal that runs the session (see SessionLink).
         var orcaHandle: String? = nil
         var orcaTitle: String? = nil
+        /// The folder the session works in. nil: unknown.
+        var cwd: String? = nil
     }
 
     /// The group names `getTopProcesses` gives agent CLIs.
