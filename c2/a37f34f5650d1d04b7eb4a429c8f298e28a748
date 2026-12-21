@@ -1,0 +1,41 @@
+DevPulse/Sources/MemoryGuardrail.swift
+  s_667a566a444089::t_32059bad04a0f9 334-344
+  s_667a566a444089::t_97e00ab2d081fd 293-299,301
+README.md
+  s_667a566a444089::t_77a172948fa777 103
+DevPulse/Tests/PressurePlannerTests.swift
+  s_667a566a444089::t_79b66c9fb7776b 205-213
+  s_667a566a444089::t_a649b3318c8d7f 204,214-276
+  s_667a566a444089::t_336078a513cd43 277
+DevPulse/Resources/models.json
+  s_9fdbaa527b350b::t_406e783abf0a4f 1452-2233
+DevPulse/Sources/PressurePlanner.swift
+  s_667a566a444089::t_776db614a1637a 53-148
+DevPulse/Sources/AgentJobs.swift
+  s_667a566a444089::t_179493c8a1577b 429
+  s_667a566a444089::t_22da87ef7d5d2a 387-428,430-438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c2a37f34f5650d1d04b7eb4a429c8f298e28a748",
+  "prompts": {},
+  "sessions": {
+    "s_667a566a444089": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9f8163-9747-4478-94fa-72d8cb96012b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    },
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
