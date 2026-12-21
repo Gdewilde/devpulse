@@ -473,6 +473,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(nil)
             showRAMReport()
 
+        case .removeWorktrees:
+            popover.performClose(nil)
+            removeWorktrees()
+
+        case .showChurn:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("devpulse churn", forType: .string)
+            appState.lastGuardrailEvent = "Copied \"devpulse churn\": paste it in a terminal to see which folders change most"
+
         case .showTimeline:
             popover.performClose(nil)
             showTimelinePanel()
@@ -843,6 +852,41 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         babysitPanel = panel
+    }
+
+    // MARK: - Worktrees
+
+    /// Confirm, then remove the worktrees that can go and thin the local
+    /// snapshots. Runs from a click in the popover.
+    private func removeWorktrees() {
+        let watch = diskWatch
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let report = WorktreeScanner.cached(maxAge: 3600)
+            let snapshots = localSnapshotCount()
+            DispatchQueue.main.async {
+                guard let self = self, !report.removable.isEmpty else { return }
+                let byRepo = Dictionary(grouping: report.removable, by: { ($0.repo as NSString).lastPathComponent })
+                    .map { "\($0.key) \($0.value.count)" }.sorted().joined(separator: ", ")
+                var msg = "Remove \(report.removable.count) worktrees (\(formatMB(report.removableMB))): \(byRepo).\n\n"
+                msg += "Each one is merged or idle, with all work in commits. The branches stay: only the checkout folders go. Git refuses any worktree with changed files."
+                if snapshots > 0 {
+                    msg += "\n\nDevPulse also thins the Time Machine local snapshots, so that the space comes back now. The backups on your backup disk stay."
+                }
+                guard UserPrompt.confirm(title: "Remove old worktrees?", message: msg,
+                                         action: "Remove \(report.removable.count) Worktrees") else { return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let r = WorktreeCleaner.clean(report)
+                    let thinned = snapshots > 0 && !r.removed.isEmpty && thinLocalSnapshots()
+                    var text = "Removed \(r.removed.count) worktrees (\(formatMB(r.freedMB)))"
+                    if !r.failed.isEmpty { text += ", kept \(r.failed.count) (changed files or in use)" }
+                    if thinned { text += ", local snapshots thinned" }
+                    appendGuardrailLog("User chose clean — \(text)")
+                    notifyUser(title: "Worktrees removed", body: text + ".")
+                    watch.rescanWorktrees()
+                    DispatchQueue.main.async { self.appState.lastGuardrailEvent = text }
+                }
+            }
+        }
     }
 
     // MARK: - Timeline Panel

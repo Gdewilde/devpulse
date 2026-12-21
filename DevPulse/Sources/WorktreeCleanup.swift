@@ -161,6 +161,25 @@ enum WorktreeScanner {
         }
     }
 
+    private static let cacheLock = NSLock()
+    private static var cache: (report: WorktreeReport, at: Date)?
+
+    /// The last scan of ~/Apps when it is younger than `maxAge`, else a new
+    /// one. Blocks while it scans.
+    static func cached(maxAge: TimeInterval) -> WorktreeReport {
+        cacheLock.lock()
+        if let c = cache, Date().timeIntervalSince(c.at) < maxAge { cacheLock.unlock(); return c.report }
+        cacheLock.unlock()
+        let r = scan()
+        cacheLock.lock(); cache = (r, Date()); cacheLock.unlock()
+        return r
+    }
+
+    /// Forget the cached scan (after a removal).
+    static func invalidateCache() {
+        cacheLock.lock(); cache = nil; cacheLock.unlock()
+    }
+
     /// Scan every worktree of every main repo under ~/Apps. Slow: git status
     /// runs in each worktree that passes the cheap checks. Blocks.
     static func scan(root: String = NSHomeDirectory() + "/Apps", withSizes: Bool = true,
@@ -344,6 +363,7 @@ enum WorktreeCleaner {
         for repo in Set(report.items.map(\.repo)) where report.prunableRepos.contains(repo) || !result.removed.isEmpty {
             WorktreeScanner.git(["worktree", "prune"], in: repo)
         }
+        WorktreeScanner.invalidateCache()
         if !result.removed.isEmpty {
             appendGuardrailLog("Worktrees removed: \(result.removed.count) (\(formatMB(result.freedMB)))")
         }
