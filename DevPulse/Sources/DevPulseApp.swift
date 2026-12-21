@@ -97,6 +97,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         memoryGuardrail.start()
         diskWatch.appState = appState
         diskWatch.start()
+        ChurnWatch.shared.start()
+        refreshTimelineChart()
 
         // Fetch SSD health once (slow operation)
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -260,7 +262,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self.lastSnapshotTime = Date()
 
                     // Timeline: record snapshot and detect events
-                    self.timelineStore.recordSnapshot(stats: stats, topProcess: procs.first)
+                    self.timelineStore.recordSnapshot(stats: stats, topProcess: procs.first,
+                                                      diskFreeMB: currentDiskStatus()?.freeMB)
+                    self.refreshTimelineChart()
                     self.timelineStore.detectEvents(stats: stats, dockerRunning: docker?.isRunning ?? false)
                 }
 
@@ -814,6 +818,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // MARK: - Timeline Panel
 
     private var timelinePanel: NSPanel?
+    private let timelineQueue = DispatchQueue(label: "devpulse.timeline", qos: .utility)
+
+    /// Read the last 24 hours and the guardrail events for the chart.
+    func refreshTimelineChart() {
+        // The SQLite connection is used on the main thread only.
+        dispatchPrecondition(condition: .onQueue(.main))
+        let points = timelineStore.getSnapshots(hours: 24)
+        let ram = appState.stats.totalGB
+        timelineQueue.async { [weak self] in
+            let marks = GuardrailLogEvents.load(since: Date().addingTimeInterval(-24 * 3600))
+            let data = TimelineChartData.build(points: points, marks: marks, totalRAMGB: ram)
+            DispatchQueue.main.async {
+                if self?.appState.timelineChart != data { self?.appState.timelineChart = data }
+            }
+        }
+    }
 
     private func showTimelinePanel() {
         if let existing = timelinePanel {
@@ -823,32 +843,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 600),
             styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
-        panel.title = "DevPulse Memory Timeline"
+        panel.title = "DevPulse Timeline"
         panel.isFloatingPanel = true
         panel.center()
-
-        let scrollView = NSScrollView(frame: panel.contentView!.bounds)
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-
-        let textView = NSTextView(frame: scrollView.bounds)
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.autoresizingMask = [.width]
-        textView.textContainerInset = NSSize(width: 20, height: 20)
-        textView.backgroundColor = .textBackgroundColor
-        textView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-
-        let timelineText = timelineStore.exportAsText(hours: 24)
-        textView.string = timelineText
-
-        scrollView.documentView = textView
-        panel.contentView = scrollView
+        refreshTimelineChart()
+        panel.contentView = NSHostingView(rootView: TimelinePanelView(state: appState))
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         timelinePanel = panel

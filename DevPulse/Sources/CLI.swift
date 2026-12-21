@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules", "worktrees",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules", "worktrees", "churn", "timeline",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -59,6 +59,8 @@ enum CLI {
         case "offenders":         return runOffenders(flags: flags, json: json)
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
+        case "churn":             return runChurn(flags: flags, json: json)
+        case "timeline":          return runTimeline(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -819,6 +821,11 @@ enum CLI {
                     [--thin-snapshots] or idle and fully committed; --clean
                                        removes them (branches stay);
                                        --thin-snapshots frees the space now
+          churn [--hours N]            folders with the most file changes, and
+                                       the hours in which fseventsd grew
+          timeline [--hours N] [--png FILE] [--dark]
+                                       memory, swap, free disk and DevPulse's
+                                       events; --png saves the chart
           rules [--remove NAME]        actions DevPulse does without asking,
                                        because you chose "Always" in a prompt
           version                      print version
