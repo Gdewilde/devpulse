@@ -653,7 +653,7 @@ struct OverheadSection: View {
                         : docker.isIdle
                         ? "Docker idle, \(docker.vmFormatted) reserved"
                         : "\(docker.containerCount) containers using \(docker.containerFormatted)",
-                    actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM" : nil,
+                    actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM…" : nil,
                     action: { onAction(.restartDockerVM) }
                 )
                 // OrbStack suggestion when Docker waste is chronic
