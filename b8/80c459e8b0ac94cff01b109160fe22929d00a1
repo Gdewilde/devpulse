@@ -1,0 +1,22 @@
+DevPulse/Sources/HeroSection.swift
+  s_f45024abac5127::t_263d56ef392376 223,227-232,237,495,571,573,578,585
+DevPulse/Sources/PopoverView.swift
+  s_f45024abac5127::t_263d56ef392376 201,213-219
+  s_f45024abac5127::t_815ce7a8edfa15 220-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b880c459e8b0ac94cff01b109160fe22929d00a1",
+  "prompts": {},
+  "sessions": {
+    "s_f45024abac5127": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "676d42f8-5311-48a4-a5bf-e12288ee21bd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
