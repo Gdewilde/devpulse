@@ -45,6 +45,16 @@ struct WorktreeFacts: Equatable {
     var reflogOnlyCommits = false
     /// The folder is missing and its parent folder too: an offline disk.
     var offline = false
+    /// Tracked files whose content differs from HEAD, found by reading
+    /// every file (not by stat data, which fsmonitor and trustctime=false
+    /// can hide).
+    var contentChanged = false
+    /// Files git cannot delete (immutable flag, or a folder without write
+    /// permission): git worktree remove would leave half a folder.
+    var undeletable = false
+    /// A deleted worktree whose git data still holds commits in no branch:
+    /// prune would delete them.
+    var pruneLosesCommits = false
     /// The worktree path is a symlink: find does not look inside it, and
     /// git worktree remove deletes the contents of its target.
     var isSymlink = false
@@ -78,7 +88,9 @@ enum WorktreeRules {
         if f.locked { return .keep("locked") }
         if f.offline { return .keep("folder not found, and its parent folder neither (an offline disk?)") }
         if f.isSymlink { return .keep("the worktree path is a symlink") }
-        if f.prunable { return .prune }
+        if f.prunable {
+            return f.pruneLosesCommits ? .keep("deleted folder, but its git data holds commits in no branch") : .prune
+        }
         if let m = f.managedBy { return .keep("managed by \(m)") }
         if f.inUse { return .keep("a process works in it") }
         if f.containsWorktree { return .keep("another worktree is inside it") }
@@ -96,7 +108,9 @@ enum WorktreeRules {
         if let v = verdictBeforeStatus(f, now: now) { return v }
         if f.dirty { return .keep("has uncommitted changes") }
         if f.hiddenChanges { return .keep("has files marked skip-worktree or assume-unchanged") }
+        if f.contentChanged { return .keep("has tracked files that differ from the last commit") }
         if f.nestedGit { return .keep("has a nested .git folder (another repo inside)") }
+        if f.undeletable { return .keep("has files that cannot be deleted (locked flag or no write permission)") }
         if f.reflogOnlyCommits { return .keep("has commits in its own reflog that are in no branch") }
         if f.detachedUnreachable { return .keep("detached HEAD with commits in no branch") }
         if let path = f.ignoredDiffers { return .keep("has ignored files that are not in the main checkout (\(path))") }
@@ -110,7 +124,10 @@ enum WorktreeRules {
     static func parsePorcelain(_ text: String) -> [WorktreeEntry] {
         var out: [WorktreeEntry] = []
         var cur: WorktreeEntry?
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
+        // -z output (NUL after each line) keeps a newline in a path from
+        // making a fake line; plain output still parses for older callers.
+        let sep: Character = text.contains("\0") ? "\0" : "\n"
+        for raw in text.split(separator: sep, omittingEmptySubsequences: false) {
             let line = String(raw)
             if line.hasPrefix("worktree ") {
                 if let c = cur { out.append(c) }
@@ -219,7 +236,7 @@ enum WorktreeScanner {
         let lock = NSLock()
 
         for repo in mainRepos(in: root) {
-            let entries = WorktreeRules.parsePorcelain(git(["worktree", "list", "--porcelain"], in: repo).out)
+            let entries = WorktreeRules.parsePorcelain(git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
             guard entries.count > 1 else { continue }
             let allPaths = entries.map(\.path)
             let defaultRef = defaultBranchRef(repo)
@@ -261,6 +278,9 @@ enum WorktreeScanner {
             // be offline, and prune would delete the worktree's git data.
             let parent = (e.path as NSString).deletingLastPathComponent
             if fm.isReadableFile(atPath: parent) { f.prunable = true } else { f.offline = true }
+            if f.prunable, let admin = adminDir(for: e.path, repo: repo) {
+                f.pruneLosesCommits = hasReflogOnlyCommits(gitDir: admin)
+            }
         } else {
             f.prunable = e.prunable
             var st = stat()
@@ -293,7 +313,11 @@ enum WorktreeScanner {
             }
         }
         if !f.dirty && !f.hiddenChanges {
+            f.contentChanged = hasContentChanges(e.path)
+        }
+        if !f.dirty && !f.hiddenChanges && !f.contentChanged {
             f.nestedGit = hasNestedGit(e.path)
+            f.undeletable = hasUndeletableFiles(e.path)
             f.reflogOnlyCommits = hasReflogOnlyCommits(e.path)
         }
         if e.detached || e.branch == nil {
@@ -322,10 +346,60 @@ enum WorktreeScanner {
         return p.terminationStatus != 0 || !data.isEmpty
     }
 
+    /// Compare every tracked file with HEAD by content: a fresh index from
+    /// HEAD (in a temporary file), refreshed by reading each file. True on
+    /// any difference, or when git fails.
+    static func hasContentChanges(_ path: String) -> Bool {
+        let idx = FileManager.default.temporaryDirectory.appendingPathComponent("devpulse-index-\(UUID().uuidString)").path
+        defer { try? FileManager.default.removeItem(atPath: idx) }
+        let env = ["GIT_INDEX_FILE": idx]
+        guard gitWithErrors(["read-tree", "HEAD"], in: path, extraEnv: env).status == 0 else { return true }
+        _ = gitWithErrors(["update-index", "-q", "--really-refresh"], in: path, timeout: 300, extraEnv: env)
+        let d = gitWithErrors(["diff-files", "--name-only"], in: path, timeout: 300, extraEnv: env)
+        return d.status != 0 || !d.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Any file with an immutable flag, or a folder without write
+    /// permission. True when find fails or takes more than 2 minutes.
+    static func hasUndeletableFiles(_ path: String) -> Bool {
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/find")
+        p.arguments = [path, "(", "-flags", "+uchg", "-o", "-flags", "+schg", "-o", "-type", "d", "!", "-perm", "-u+w", ")", "-print", "-quit"]
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return true }
+        killAfter(p, seconds: 120)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationReason == .exit else { return true }
+        return p.terminationStatus != 0 || !data.isEmpty
+    }
+
+    /// The worktree's own git folder in the main repo (.git/worktrees/X),
+    /// found by its gitdir file.
+    static func adminDir(for path: String, repo: String) -> String? {
+        let base = repo + "/.git/worktrees"
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: base) else { return nil }
+        for n in names {
+            let gd = (try? String(contentsOfFile: "\(base)/\(n)/gitdir", encoding: .utf8))?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if gd == path + "/.git" { return "\(base)/\(n)" }
+        }
+        return nil
+    }
+
+    static func hasReflogOnlyCommits(gitDir: String) -> Bool {
+        hasReflogOnlyCommits(gitDir, extra: ["--git-dir=" + gitDir])
+    }
+
     /// Commits in the worktree's own HEAD reflog that no branch, remote
     /// or tag holds (made on a detached HEAD, then left), and refs that
     /// live only in this worktree. True when git fails.
-    static func hasReflogOnlyCommits(_ path: String) -> Bool {
+    static func hasReflogOnlyCommits(_ path: String, extra: [String] = []) -> Bool {
+        func git(_ args: [String], in dir: String, input: String? = nil) -> (status: Int32, out: String) {
+            WorktreeScanner.git(extra + args, in: dir, input: input)
+        }
         let own = git(["for-each-ref", "--format=%(refname)", "refs/worktree", "refs/bisect"], in: path)
         guard own.status == 0 else { return true }
         if !own.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
@@ -346,9 +420,14 @@ enum WorktreeScanner {
             dates.append(Date(timeIntervalSince1970: t))
         }
         let gitFile = "\(e.path)/.git"
+        // Read the .git file only when it is a small regular file: a FIFO
+        // there would block for ever. Anything else: treat as active now.
+        var st = stat()
+        guard lstat(gitFile, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size < 4096 else { return Date() }
         if let text = try? String(contentsOfFile: gitFile, encoding: .utf8),
            let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir: ") }) {
-            let gitdir = String(line.dropFirst(8))
+            var gitdir = String(line.dropFirst(8))
+            if !gitdir.hasPrefix("/") { gitdir = e.path + "/" + gitdir }
             for f in ["HEAD", "index", "logs/HEAD"] {
                 if let d = (try? FileManager.default.attributesOfItem(atPath: "\(gitdir)/\(f)"))?[.modificationDate] as? Date {
                     dates.append(d)
@@ -392,12 +471,29 @@ enum WorktreeScanner {
         ".yarn/cache", ".yarn/install-state.gz", ".yarn/unplugged", ".yarn/build-state.yml",
     ]
 
+    /// Generic folder names that people also use for their own files:
+    /// rebuildable only next to a manifest of a tool that makes them.
+    static let manifestFor: [String: [String]] = [
+        "build": ["package.json", "pyproject.toml", "setup.py", "build.gradle", "build.gradle.kts", "Package.swift", "CMakeLists.txt"],
+        "dist": ["package.json", "pyproject.toml", "setup.py"],
+        "target": ["Cargo.toml", "pom.xml"],
+        "coverage": ["package.json"],
+        "venv": ["pyproject.toml", "requirements.txt", "setup.py"],
+        ".venv": ["pyproject.toml", "requirements.txt", "setup.py"],
+    ]
+
     /// `entry` as git ls-files --directory prints it: a folder ends in "/".
-    static func isRebuildable(_ entry: String) -> Bool {
+    /// `root`: the worktree, to look for the manifest of a generic name.
+    static func isRebuildable(_ entry: String, root: String? = nil) -> Bool {
         let isFolder = entry.hasSuffix("/")
         let rel = isFolder ? String(entry.dropLast()) : entry
         if rebuildablePaths.contains(rel) { return true }
         let name = (rel as NSString).lastPathComponent
+        if isFolder, let manifests = manifestFor[name] {
+            guard let root else { return false }
+            let dir = root + "/" + (rel as NSString).deletingLastPathComponent
+            return manifests.contains { FileManager.default.fileExists(atPath: dir + "/" + $0) }
+        }
         if isFolder { return rebuildableFolders.contains(name) }
         return name == ".DS_Store" || name == ".eslintcache" || name == "next-env.d.ts"
             || name.hasSuffix(".tsbuildinfo") || name.hasSuffix(".pyc")
@@ -414,7 +510,7 @@ enum WorktreeScanner {
         var budget = budgetBytes
         for raw in r.out.split(separator: "\0") {
             let entry = String(raw)
-            if entry.isEmpty || isRebuildable(entry) { continue }
+            if entry.isEmpty || isRebuildable(entry, root: worktree) { continue }
             let rel = entry.hasSuffix("/") ? String(entry.dropLast()) : entry
             // A symlink: git deletes the link, never what it points to.
             var st = stat()
@@ -488,11 +584,14 @@ enum WorktreeScanner {
     /// git with stdout and stderr. stderr goes to a temporary file, so that
     /// neither pipe can fill up and block git.
     static func gitWithErrors(_ args: [String], in dir: String, timeout: Double = 60,
-                              input: String? = nil) -> (status: Int32, out: String, err: String) {
+                              input: String? = nil, extraEnv: [String: String] = [:]) -> (status: Int32, out: String, err: String) {
         let p = Process()
         let pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        p.arguments = ["-C", dir] + args
+        // Read real file content: no fsmonitor, no untracked cache, and full
+        // stat checks. These settings can hide changes from git status.
+        p.arguments = ["-C", dir, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+                       "-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignoreStat=false"] + args
         p.standardOutput = pipe
         let errURL = FileManager.default.temporaryDirectory.appendingPathComponent("devpulse-git-\(UUID().uuidString).err")
         FileManager.default.createFile(atPath: errURL.path, contents: nil)
@@ -514,7 +613,10 @@ enum WorktreeScanner {
             try? inHandle?.close()
             if let inURL { try? FileManager.default.removeItem(at: inURL) }
         }
-        var env = ProcessInfo.processInfo.environment
+        // No GIT_DIR, GIT_INDEX_FILE or other GIT_* from the caller (a git
+        // hook or alias): -C must decide which repo git reads.
+        var env = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+        for (k, v) in extraEnv { env[k] = v }
         env["GIT_OPTIONAL_LOCKS"] = "0"
         env["GIT_TERMINAL_PROMPT"] = "0"
         p.environment = env
@@ -536,6 +638,10 @@ struct WorktreeRemoval {
 }
 
 enum WorktreeCleaner {
+    static func adminDirGone(_ path: String, repo: String) -> Bool {
+        FileManager.default.fileExists(atPath: path) && WorktreeScanner.adminDir(for: path, repo: repo) == nil
+    }
+
     /// Remove the removable worktrees in `report`, and prune the repos with
     /// missing ones. Checks each one again just before: a process may have
     /// started in it since the scan. Blocks.
@@ -545,7 +651,7 @@ enum WorktreeCleaner {
         // checks, just before it goes.
         let byRepo = Dictionary(grouping: report.removable, by: \.repo)
         for (repo, items) in byRepo {
-            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain"], in: repo).out)
+            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
             let defaultRef = WorktreeScanner.defaultBranchRef(repo)
             let gone = WorktreeScanner.goneBranches(repo)
             for item in items {
@@ -567,6 +673,12 @@ enum WorktreeCleaner {
                     result.removed.append(item.path)
                     result.freedMB += item.sizeMB ?? 0
                     progress?("removed \(item.path)")
+                } else if adminDirGone(item.path, repo: repo) {
+                    // git 2.39 deletes its own data even when the folder
+                    // delete fails: the rest of the folder stays, orphaned.
+                    result.failed.append((item.path, "git deleted part of the folder, then stopped: look at it by hand"))
+                    appendGuardrailLog("Worktree removal stopped half way: \(item.path)")
+                    progress?("half removed \(item.path)")
                 } else {
                     result.failed.append((item.path, "git refused (changed or untracked files)"))
                     progress?("kept \(item.path): git refused")
@@ -580,7 +692,7 @@ enum WorktreeCleaner {
         // the repo when one of them may be on an offline disk.
         let fm = FileManager.default
         for repo in report.prunableRepos {
-            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain"], in: repo).out)
+            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
             let offline = entries.contains { e in
                 !fm.fileExists(atPath: e.path) && !fm.isReadableFile(atPath: (e.path as NSString).deletingLastPathComponent)
             }

@@ -27,7 +27,7 @@ extension CLI {
                     var d: [String: Any] = ["repo": i.repo, "path": i.path, "branch": i.branch ?? NSNull()]
                     switch i.verdict {
                     case .remove(let r): d["verdict"] = "remove"; d["reason"] = r
-                    case .prune: d["verdict"] = "prune"; d["reason"] = "folder is missing"
+                    case .prune: d["verdict"] = "prune"; d["reason"] = WorktreeVerdict.pruneReason(i.path)
                     case .keep(let r): d["verdict"] = "keep"; d["reason"] = r
                     }
                     if let s = i.sizeMB { d["sizeMB"] = s }
@@ -50,7 +50,7 @@ extension CLI {
                     case .remove(let r):
                         print("    remove  \(short(i.path))  \(formatMB(i.sizeMB ?? 0))  \(r)")
                     case .prune:
-                        print("    prune   \(short(i.path))  folder is missing")
+                        print("    prune   \(short(i.path))  \(WorktreeVerdict.pruneReason(i.path))")
                     case .keep(let r):
                         if showAll { print("    keep    \(short(i.path))  \(r)") }
                     }
@@ -106,4 +106,11 @@ extension CLI {
 
 extension WorktreeVerdict {
     var isMain: Bool { self == .keep("main checkout") }
+
+    /// Why git data is pruned: the folder is gone, or only its .git file.
+    static func pruneReason(_ path: String) -> String {
+        FileManager.default.fileExists(atPath: path)
+            ? "its .git file is missing (prune removes git's data only; the folder stays)"
+            : "folder is missing"
+    }
 }
