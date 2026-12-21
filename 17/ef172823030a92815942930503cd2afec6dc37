@@ -1,0 +1,19 @@
+DevPulse/Tests/KVCacheEstimateTests.swift
+  s_a304a5c2bde98c::t_d25b73ebecac96 55-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17ef172823030a92815942930503cd2afec6dc37",
+  "prompts": {},
+  "sessions": {
+    "s_a304a5c2bde98c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "557bdee6-1cde-4754-bd37-4f26261e81c3",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
