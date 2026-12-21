@@ -169,11 +169,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// until it ends, so hung calls cannot pile up.
     private let refreshTasks = RefreshTasks()
     private var refreshInFlightSince: Date?
+    private var refreshPending = false
 
     private func refreshData() {
         // One refresh at a time. If a refresh waits forever for all its
         // tasks, one hung `docker stats` stops every refresh, and calls pile up.
-        if let since = refreshInFlightSince, Date().timeIntervalSince(since) < 60 { return }
+        // A refresh asked for while one runs (after a kill or a cleanup)
+        // runs when that one ends.
+        if let since = refreshInFlightSince, Date().timeIntervalSince(since) < 60 {
+            refreshPending = true
+            return
+        }
         refreshInFlightSince = Date()
         let tasks = refreshTasks
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -231,6 +237,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                                   chrome: chromeNow, inactive: inactiveNow, gpu: gpuNow, ollama: ollamaNow,
                                   agentJobs: jobsNow, pausedPids: pausedNow)
                 self.refreshInFlightSince = nil
+                if self.refreshPending {
+                    self.refreshPending = false
+                    self.refreshData()
+                }
             }
         }
     }

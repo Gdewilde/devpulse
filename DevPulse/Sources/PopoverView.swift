@@ -667,7 +667,14 @@ struct OverheadSection: View {
         VStack(alignment: .leading, spacing: 0) {
             SectionLabel("Overhead")
 
-            if let docker = state.dockerStats {
+            if let docker = state.dockerStats, !docker.statsKnown {
+                OverheadRow(
+                    icon: "shippingbox",
+                    text: "Docker Desktop does not answer (\(docker.vmFormatted) reserved). Quit it and start it again.",
+                    actionLabel: nil,
+                    action: {}
+                )
+            } else if let docker = state.dockerStats {
                 OverheadRow(
                     icon: "shippingbox",
                     text: docker.isIdle
