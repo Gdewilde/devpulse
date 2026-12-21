@@ -1,0 +1,19 @@
+.github/workflows/release.yml
+  s_a304a5c2bde98c::t_23edf967de5fdf 77-81
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "10a32e138875c6c59edd75f04522c0fbac4125ed",
+  "prompts": {},
+  "sessions": {
+    "s_a304a5c2bde98c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "557bdee6-1cde-4754-bd37-4f26261e81c3",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
