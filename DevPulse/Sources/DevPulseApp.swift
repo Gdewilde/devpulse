@@ -868,7 +868,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let byRepo = Dictionary(grouping: report.removable, by: { ($0.repo as NSString).lastPathComponent })
                     .map { "\($0.key) \($0.value.count)" }.sorted().joined(separator: ", ")
                 var msg = "Remove \(report.removable.count) worktrees (\(formatMB(report.removableMB))): \(byRepo).\n\n"
-                msg += "Each one is merged or idle, with all work in commits. The branches stay: only the checkout folders go. Git refuses any worktree with changed files."
+                msg += "Each one is merged or idle, with all work in commits. The branches stay: only the checkout folders go. Ignored files other than caches and build output match the main checkout. DevPulse checks each one again just before it goes."
                 if snapshots > 0 {
                     msg += "\n\nDevPulse also thins the Time Machine local snapshots, so that the space comes back now. The backups on your backup disk stay."
                 }

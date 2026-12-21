@@ -367,7 +367,7 @@ final class DiskWatch {
         let worktreeWin = wins.first { $0.kind == .gitWorktrees && $0.worktrees != nil }
         let snapshots = wins.contains { $0.kind == .localSnapshots }
         if let w = worktreeWin {
-            var t = "\"Also remove worktrees\" removes the \(w.worktrees!.removable.count) worktrees with git worktree remove. Git refuses any with changed files."
+            var t = "\"Also remove worktrees\" removes the \(w.worktrees!.removable.count) worktrees with git worktree remove. Each one has all work in commits, and DevPulse checks it again just before it goes."
             if snapshots { t += " It also thins the Time Machine local snapshots, so that the space comes back now. The backups on your backup disk stay." }
             lines.insert(t, at: lines.count - 1)
         }
@@ -414,7 +414,7 @@ final class DiskWatch {
                         let r = WorktreeCleaner.clean(report)
                         freed += r.freedMB
                         parts.append("\(r.removed.count) worktrees" + (r.failed.isEmpty ? "" : " (\(r.failed.count) kept: changed files)"))
-                        if snapshots && !r.removed.isEmpty && thinLocalSnapshots() { parts.append("local snapshots thinned") }
+                        if snapshots && !r.removed.isEmpty && thinLocalSnapshots(allowPassword: false) { parts.append("local snapshots thinned") }
                     }
                     let msg = "Disk cleanup: \(formatMB(freed)) freed (\(parts.joined(separator: ", ")))"
                     appendGuardrailLog("User chose clean — \(msg)")

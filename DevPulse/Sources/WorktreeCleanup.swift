@@ -9,13 +9,15 @@ import Foundation
 //
 // `git worktree remove` keeps the branch and its commits: only the checkout
 // folder goes. So the work that can be lost is only what is not in a commit:
-// changed or new files (git status), and ignored files such as .env. A
+// changed or new files (git status), and ignored files (git status does not
+// show them, and `git worktree remove` deletes them without a warning). A
 // worktree is removed only when all of these are true:
 //   - not the main checkout, not locked, not managed by Orca
 //   - no process has its working folder in it
 //   - git status is clean (no changed or untracked files)
 //   - HEAD is on a branch, or its commit is in some branch or remote
-//   - each ignored .env file is the same as the one in the main checkout
+//   - each ignored file is rebuildable (node_modules, .next, dist, .cache...)
+//     or the same as the one in the main checkout (.env, a local database)
 //   - no activity for 2 days (branch merged, or deleted on the remote) or
 //     for 14 days (other branches)
 // The remove itself is `git worktree remove` without --force, so git
@@ -29,7 +31,9 @@ struct WorktreeFacts: Equatable {
     var inUse = false
     var dirty = false
     var detachedUnreachable = false
-    var envDiffers = false
+    /// An ignored file that is not rebuildable and is missing from the main
+    /// checkout or differs there (a .env, a local database, notes).
+    var ignoredDiffers: String?
     var merged = false
     var upstreamGone = false
     var lastActivity: Date = .distantPast
@@ -53,8 +57,8 @@ enum WorktreeRules {
     /// Cheap checks first: callers skip git status when this says keep.
     static func verdictBeforeStatus(_ f: WorktreeFacts, now: Date) -> WorktreeVerdict? {
         if f.isMain { return .keep("main checkout") }
-        if f.prunable { return .prune }
         if f.locked { return .keep("locked") }
+        if f.prunable { return .prune }
         if let m = f.managedBy { return .keep("managed by \(m)") }
         if f.inUse { return .keep("a process works in it") }
         let idle = now.timeIntervalSince(f.lastActivity) / 86400
@@ -71,7 +75,7 @@ enum WorktreeRules {
         if let v = verdictBeforeStatus(f, now: now) { return v }
         if f.dirty { return .keep("has uncommitted changes") }
         if f.detachedUnreachable { return .keep("detached HEAD with commits in no branch") }
-        if f.envDiffers { return .keep("has a .env file that differs from the main checkout") }
+        if let path = f.ignoredDiffers { return .keep("has ignored files that are not in the main checkout (\(path))") }
         let days = Int(now.timeIntervalSince(f.lastActivity) / 86400)
         if f.merged { return .remove("merged, idle \(days) days") }
         if f.upstreamGone { return .remove("branch deleted on the remote, idle \(days) days") }
@@ -217,14 +221,17 @@ enum WorktreeScanner {
         return WorktreeReport(items: items)
     }
 
-    private static func verdict(for e: WorktreeEntry, isMain: Bool, repo: String, defaultRef: String?,
-                                gone: Set<String>, cwds: [String], now: Date) -> WorktreeVerdict {
+    /// The verdict for one worktree. `cwds` nil means the process list is
+    /// unknown: then every worktree counts as in use.
+    static func verdict(for e: WorktreeEntry, isMain: Bool, repo: String, defaultRef: String?,
+                        gone: Set<String>, cwds: [String]?, now: Date) -> WorktreeVerdict {
         var f = WorktreeFacts()
         f.isMain = isMain || e.bare
         f.locked = e.locked
         f.prunable = e.prunable || !FileManager.default.fileExists(atPath: e.path)
         f.managedBy = WorktreeRules.manager(of: e.path)
-        f.inUse = cwds.contains { WorktreeRules.isInside($0, e.path) }
+        let realPath = URL(fileURLWithPath: e.path).resolvingSymlinksInPath().path
+        f.inUse = cwds.map { list in list.contains { WorktreeRules.isInside($0, e.path) || WorktreeRules.isInside($0, realPath) } } ?? true
         if let b = e.branch { f.upstreamGone = gone.contains(b) }
         if let d = defaultRef, !e.head.isEmpty {
             f.merged = git(["merge-base", "--is-ancestor", e.head, d], in: repo).status == 0
@@ -233,13 +240,14 @@ enum WorktreeScanner {
         if let v = WorktreeRules.verdictBeforeStatus(f, now: now) { return v }
 
         // The slow checks, only for worktrees that may go.
-        f.dirty = !git(["--no-optional-locks", "status", "--porcelain"], in: e.path).out
-            .trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // A git status that fails or times out counts as dirty: keep it.
+        let st = git(["--no-optional-locks", "status", "--porcelain"], in: e.path)
+        f.dirty = st.status != 0 || !st.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if e.detached || e.branch == nil {
             let refs = git(["branch", "-a", "--contains", e.head], in: repo).out
             f.detachedUnreachable = refs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
-        f.envDiffers = envFilesDiffer(worktree: e.path, main: repo)
+        f.ignoredDiffers = ignoredFileThatDiffers(worktree: e.path, main: repo)
         return WorktreeRules.verdict(f, now: now)
     }
 
@@ -282,32 +290,45 @@ enum WorktreeScanner {
         })
     }
 
-    /// Ignored .env files (up to 4 folders deep, not in node_modules) that
-    /// are missing from the main checkout or have other content there.
-    static func envFilesDiffer(worktree: String, main: String) -> Bool {
-        let fm = FileManager.default
-        // Relative paths, so that a symlink in the base path (/var ->
-        // /private/var) does not change them.
-        guard let en = fm.enumerator(atPath: worktree) else { return false }
-        let skip: Set<String> = ["node_modules", ".git", ".next", "dist", "build", ".turbo", ".pnpm-store", "vendor", ".venv"]
-        while let rel = en.nextObject() as? String {
-            let name = (rel as NSString).lastPathComponent
-            let isDir = (en.fileAttributes?[.type] as? FileAttributeType) == .typeDirectory
-            if isDir {
-                if skip.contains(name) || en.level >= 4 { en.skipDescendants() }
-                continue
-            }
-            guard name.hasPrefix(".env") else { continue }
-            guard let a = fm.contents(atPath: worktree + "/" + rel) else { continue }
-            if fm.contents(atPath: main + "/" + rel) != a { return true }
-        }
-        return false
+    /// Ignored folders and files that tools make again: removing them loses nothing.
+    static let rebuildable: Set<String> = [
+        "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", "dist", "build", "out", "target",
+        ".venv", "venv", "__pycache__", ".cache", "coverage", ".pnpm-store", ".parcel-cache", ".expo",
+        "DerivedData", ".gradle", "Pods", ".pytest_cache", ".mypy_cache", ".ruff_cache", "tmp", ".tmp",
+        ".DS_Store", ".eslintcache", ".yarn", ".esbuild", ".temp", ".angular", ".docusaurus",
+        "storybook-static",
+    ]
+
+    static func isRebuildable(_ rel: String) -> Bool {
+        let comps = rel.split(separator: "/").map(String.init)
+        if comps.contains(where: { rebuildable.contains($0) }) { return true }
+        let name = comps.last ?? ""
+        return name.hasSuffix(".log") || name.hasSuffix(".tsbuildinfo") || name.hasSuffix(".pyc")
     }
 
-    /// The working folder of every process of this user.
-    static func processWorkingFolders() -> [String] {
+    /// The first ignored file or folder in `worktree` that is not
+    /// rebuildable and is missing from `main` or has other content there.
+    /// Nil when there is none. "(unknown)" when git cannot list them.
+    static func ignoredFileThatDiffers(worktree: String, main: String) -> String? {
+        // --directory: a folder that is ignored as a whole is one entry.
+        let r = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree)
+        guard r.status == 0 else { return "(cannot list ignored files)" }
+        let fm = FileManager.default
+        for raw in r.out.split(separator: "\0") {
+            var rel = String(raw)
+            if rel.hasSuffix("/") { rel.removeLast() }
+            if rel.isEmpty || isRebuildable(rel) { continue }
+            if !fm.contentsEqual(atPath: worktree + "/" + rel, andPath: main + "/" + rel) { return rel }
+        }
+        return nil
+    }
+
+    /// The working folder of every process of this user. Nil when lsof
+    /// gives nothing: then DevPulse cannot know which worktrees are in use.
+    static func processWorkingFolders() -> [String]? {
         let out = runTool("/usr/sbin/lsof", ["-a", "-u", NSUserName(), "-d", "cwd", "-Fn"])
-        return out.split(separator: "\n").compactMap { $0.hasPrefix("n") ? String($0.dropFirst()) : nil }
+        let list = out.split(separator: "\n").compactMap { $0.hasPrefix("n") ? String($0.dropFirst()) : nil }
+        return list.isEmpty ? nil : list
     }
 
     @discardableResult
@@ -344,25 +365,41 @@ enum WorktreeCleaner {
     /// started in it since the scan. Blocks.
     static func clean(_ report: WorktreeReport, progress: ((String) -> Void)? = nil) -> WorktreeRemoval {
         var result = WorktreeRemoval()
+        var touched = report.prunableRepos
+        // The scan can be an hour old: check each worktree again, all the
+        // checks, just before it goes.
         let cwds = WorktreeScanner.processWorkingFolders()
-        for item in report.removable {
-            if cwds.contains(where: { WorktreeRules.isInside($0, item.path) }) {
-                result.failed.append((item.path, "a process works in it now"))
-                continue
-            }
-            let r = WorktreeScanner.git(["worktree", "remove", item.path], in: item.repo, timeout: 600)
-            if r.status == 0 {
-                result.removed.append(item.path)
-                result.freedMB += item.sizeMB ?? 0
-                progress?("removed \(item.path)")
-            } else {
-                result.failed.append((item.path, "git refused (changed or untracked files)"))
-                progress?("kept \(item.path): git refused")
+        let byRepo = Dictionary(grouping: report.removable, by: \.repo)
+        for (repo, items) in byRepo {
+            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain"], in: repo).out)
+            let defaultRef = WorktreeScanner.defaultBranchRef(repo)
+            let gone = WorktreeScanner.goneBranches(repo)
+            for item in items {
+                guard let i = entries.firstIndex(where: { $0.path == item.path }) else {
+                    result.failed.append((item.path, "no longer a worktree"))
+                    continue
+                }
+                let now = WorktreeScanner.verdict(for: entries[i], isMain: i == 0, repo: repo, defaultRef: defaultRef,
+                                                  gone: gone, cwds: cwds, now: Date())
+                guard now.isRemovable else {
+                    if case .keep(let why) = now { result.failed.append((item.path, why)) }
+                    progress?("kept \(item.path): changed since the scan")
+                    continue
+                }
+                let r = WorktreeScanner.git(["worktree", "remove", item.path], in: repo, timeout: 600)
+                if r.status == 0 {
+                    result.removed.append(item.path)
+                    result.freedMB += item.sizeMB ?? 0
+                    touched.insert(repo)
+                    progress?("removed \(item.path)")
+                } else {
+                    result.failed.append((item.path, "git refused (changed or untracked files)"))
+                    progress?("kept \(item.path): git refused")
+                }
             }
         }
-        for repo in Set(report.items.map(\.repo)) where report.prunableRepos.contains(repo) || !result.removed.isEmpty {
-            WorktreeScanner.git(["worktree", "prune"], in: repo)
-        }
+        // Prune only where a worktree went or a folder was missing.
+        for repo in touched { WorktreeScanner.git(["worktree", "prune"], in: repo) }
         WorktreeScanner.invalidateCache()
         if !result.removed.isEmpty {
             appendGuardrailLog("Worktrees removed: \(result.removed.count) (\(formatMB(result.freedMB)))")
@@ -377,15 +414,17 @@ enum WorktreeCleaner {
 /// space. The backups on the backup disk stay. Tries without a password
 /// first. Blocks.
 @discardableResult
-func thinLocalSnapshots() -> Bool {
+func thinLocalSnapshots(allowPassword: Bool = true) -> Bool {
     let p = Process()
     p.executableURL = URL(fileURLWithPath: "/usr/bin/tmutil")
     p.arguments = ["thinlocalsnapshots", "/", "999999999999", "4"]
     p.standardOutput = FileHandle.nullDevice
     p.standardError = FileHandle.nullDevice
     if (try? p.run()) != nil {
+        killAfter(p, seconds: 300)
         p.waitUntilExit()
         if p.terminationStatus == 0 { return true }
     }
-    return runAsAdmin("/usr/bin/tmutil thinlocalsnapshots / 999999999999 4")
+    // The password dialog only after a click, never from a background check.
+    return allowPassword && runAsAdmin("/usr/bin/tmutil thinlocalsnapshots / 999999999999 4")
 }
