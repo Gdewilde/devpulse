@@ -127,7 +127,9 @@ struct MemoryVerdict {
     let color: Color
     let symbol: String
 
-    static func make(stats: MemoryStats, swapTrend: AppState.SwapTrend) -> MemoryVerdict {
+    /// `room` is the agent room sentence ("Room for about 9 more agent
+    /// sessions."). It replaces the general advice when it is known.
+    static func make(stats: MemoryStats, swapTrend: AppState.SwapTrend, room: String? = nil) -> MemoryVerdict {
         let free = String(format: "%.0f GB", stats.freeGB)
         let swap = String(format: "%.0f GB", stats.swapUsedGB)
         switch stats.status {
@@ -142,15 +144,15 @@ struct MemoryVerdict {
             if stats.swapUsedGB >= 1 {
                 return MemoryVerdict(
                     title: "Tight: \(swap) on swap",
-                    detail: "\(free) of RAM is free. Start new agents or models with care.",
+                    detail: "\(free) of RAM is free. " + (room ?? "Start new agents or models with care."),
                     color: .orange, symbol: "exclamationmark.triangle.fill")
             }
             return MemoryVerdict(title: "Tight: \(free) free",
-                                 detail: "Start new agents or models with care.",
+                                 detail: room ?? "Start new agents or models with care.",
                                  color: .orange, symbol: "exclamationmark.triangle.fill")
         case .healthy:
             return MemoryVerdict(title: "Room to work",
-                                 detail: "\(free) free for agents and models.",
+                                 detail: room.map { "\(free) free. \($0)" } ?? "\(free) free for agents and models.",
                                  color: .green, symbol: "checkmark.circle.fill")
         }
     }
@@ -173,7 +175,7 @@ struct HeroSection: View {
     }
 
     var body: some View {
-        let verdict = MemoryVerdict.make(stats: state.stats, swapTrend: state.swapTrend)
+        let verdict = MemoryVerdict.make(stats: state.stats, swapTrend: state.swapTrend, room: roomText)
         VStack(alignment: .leading, spacing: 10) {
             // Verdict
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -189,10 +191,13 @@ struct HeroSection: View {
                         .font(.system(size: 11.5))
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                    if AgentRoom.needsRelief(pressure: state.stats.pressureLevel, roomCount: roomCount), let relief {
+                        ReliefButton(relief: relief, color: verdict.color, onAction: onAction)
+                            .padding(.top, 5)
+                    }
                 }
                 Spacer(minLength: 0)
             }
-            .accessibilityElement(children: .combine)
 
             // Memory map
             VStack(alignment: .leading, spacing: 6) {
@@ -214,6 +219,19 @@ struct HeroSection: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 10)
+    }
+
+    private var roomCount: Int {
+        AgentRoom.sessionsThatFit(freeMB: Int(state.stats.freeGB * 1024), totalMB: totalMB,
+                                  swapMB: swapMB, sessions: state.agentSessions)
+    }
+
+    private var roomText: String? { AgentRoom.roomText(count: roomCount) }
+
+    private var relief: AgentRoom.Relief? {
+        let idleModels = (state.ollamaStatus?.idleModels ?? []).map { (name: $0.name, mb: $0.sizeMB) }
+        return AgentRoom.bestRelief(jobs: state.agentJobs.allJobs, sessions: state.agentSessions,
+                                    idleModels: idleModels, totalRAMMB: totalMB)
     }
 
     private var pressureText: String {
@@ -474,6 +492,62 @@ struct VitalsGrid: View {
     }
 }
 
+// MARK: Relief
+
+/// The one action under the verdict that frees the most memory.
+struct ReliefButton: View {
+    let relief: AgentRoom.Relief
+    let color: Color
+    var onAction: (AppAction) -> Void
+
+    var body: some View {
+        Button(action: run) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .semibold))
+                Text(relief.title)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .foregroundStyle(color)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(color.opacity(0.14)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+
+    private var symbol: String {
+        switch relief {
+        case .pauseJob: return "pause.fill"
+        case .endSessions: return "stop.fill"
+        case .unloadModel: return "eject.fill"
+        }
+    }
+
+    private var help: String {
+        switch relief {
+        case .pauseJob: return "Stops the job for now. Resume it from Agent jobs below."
+        case .endSessions: return "Ends sessions that did nothing for 10 minutes or more. claude --resume opens them again."
+        case .unloadModel: return "Ollama loads the model again on the next request."
+        }
+    }
+
+    private func run() {
+        switch relief {
+        case .pauseJob(let pids, let label, _):
+            onAction(.pauseProcesses(pids, label: label))
+        case .endSessions(let sessions, _):
+            onAction(.endAgentSessions(sessions, idleOnly: true))
+        case .unloadModel(let name, _):
+            onAction(.ollamaUnloadModel(name))
+        }
+    }
+}
+
 // MARK: AI capacity
 
 struct AICapacityCard: View {
@@ -498,6 +572,11 @@ struct AICapacityCard: View {
 
                 VStack(alignment: .leading, spacing: 6) {
                     line(symbol: "terminal", color: MapPalette.agents, text: agentsText)
+                    if !state.agentSessions.isEmpty {
+                        SessionRows(sessions: state.agentSessions, onAction: onAction)
+                            .padding(.leading, 24)
+                            .padding(.bottom, 2)
+                    }
                     if let models = modelsText {
                         line(symbol: "cube", color: MapPalette.models, text: models)
                     }
@@ -533,15 +612,20 @@ struct AICapacityCard: View {
     }
 
     private var agentsText: String {
-        let n = state.agentJobs.sessionCount
+        let sessions = state.agentSessions
+        let n = sessions.isEmpty ? state.agentJobs.sessionCount : sessions.count
         let busy = state.agentJobs.sessions.count
         let paused = state.agentJobs.allJobs.filter(\.isStopped).count
         if n == 0 { return "No agent sessions run now" }
         var t = "\(n) agent session\(n == 1 ? "" : "s")"
+        if !sessions.isEmpty {
+            let working = sessions.filter { AgentRoom.activity($0) == "working" }.count
+            t += working == 0 ? ", none working" : ", \(working) working"
+        }
         if busy > 0 {
             let mb = state.agentJobs.allJobs.filter { !$0.isStopped }.reduce(0) { $0 + $1.rssMB }
             t += ", \(busy) with heavy jobs (\(formatMB(mb)))"
-        } else {
+        } else if sessions.isEmpty {
             t += ", none busy"
         }
         if paused > 0 { t += ", \(paused) paused" }
@@ -565,6 +649,68 @@ struct AICapacityCard: View {
             return state.modelResults.isEmpty ? nil : "No model in the list fits now"
         }
         return "Largest model that fits now: \(best.model.name) (\(formatMB(best.bestQuant.ramRequiredMB)))"
+    }
+}
+
+/// One row for each agent session: folder, activity and memory. Working
+/// sessions come first. Right-click a row to end that session.
+struct SessionRows: View {
+    let sessions: [AgentRoom.Session]
+    var onAction: (AppAction) -> Void
+    @State private var showAll = false
+
+    private let collapsedCount = 4
+
+    var body: some View {
+        let rows = AgentRoom.ordered(sessions)
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(showAll ? rows : Array(rows.prefix(collapsedCount)), id: \.pid) { s in
+                row(s)
+            }
+            if rows.count > collapsedCount {
+                Button(showAll ? "Show fewer" : "Show all \(rows.count)") { showAll.toggle() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+    }
+
+    private func row(_ s: AgentRoom.Session) -> some View {
+        let activity = AgentRoom.activity(s)
+        let working = activity == "working"
+        let asks = activity == "asks you"
+        let folder = AgentRoom.folder(s)
+        return HStack(spacing: 6) {
+            Circle()
+                .fill(working ? MapPalette.agents : asks ? Color.orange : Color.secondary.opacity(0.35))
+                .frame(width: 6, height: 6)
+            Text(AgentRoom.title(s))
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .help(s.name == nil ? folder : "\(s.name!), in \(folder)")
+            if s.kind != "claude" {
+                Text(PressurePlanner.agentTitle(s.kind))
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            Text(activity)
+                .font(.system(size: 10.5))
+                .foregroundStyle(working ? AnyShapeStyle(MapPalette.agents)
+                                 : asks ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.secondary))
+            Text(formatMB(s.memoryMB))
+                .font(.system(size: 11).monospacedDigit())
+                .frame(width: 52, alignment: .trailing)
+        }
+        .contentShape(Rectangle())
+        .contextMenu {
+            Button("End \(AgentRoom.title(s))…") {
+                onAction(.endAgentSessions([s], idleOnly: false))
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 

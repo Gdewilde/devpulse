@@ -2871,6 +2871,9 @@ enum AppAction {
     case quit(ProcessInfo_Memory)
     case forceQuit(ProcessInfo_Memory)
     case killPids([Int32], label: String)
+    /// End these agent sessions after a dialog that names each one.
+    /// With idleOnly, a session that works again by then is skipped.
+    case endAgentSessions([PressurePlanner.AgentSessionUsage], idleOnly: Bool)
     /// SIGSTOP these pids and their descendants (safety-checked).
     case pauseProcesses([Int32], label: String)
     /// SIGCONT these pids and their descendants.

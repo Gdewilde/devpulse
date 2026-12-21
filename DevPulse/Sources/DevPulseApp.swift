@@ -200,6 +200,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             var ollama: OllamaStatus?
             var agentJobs: AgentJobsReport = .empty
             var pausedPids: Set<Int32> = []
+            var agentSessions: [PressurePlanner.AgentSessionUsage] = []
 
             func run(_ name: String, _ work: @escaping () -> Void) {
                 guard tasks.begin(name) else { return }
@@ -220,8 +221,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             run("gpu") { let v = getGPUMemoryInfo(); lock.lock(); gpu = v; lock.unlock() }
             run("ollama") { let v = self.ollamaMonitor.getStatus(); lock.lock(); ollama = v; lock.unlock() }
             run("agent jobs") {
-                let j = getAgentJobs(), p = PauseController.pausedPids()
-                lock.lock(); agentJobs = j; pausedPids = p; lock.unlock()
+                let rows = readPSTable()
+                let j = getAgentJobs(rows: rows), p = PauseController.pausedPids()
+                let s = getAgentSessionUsage(rows: rows)
+                lock.lock(); agentJobs = j; pausedPids = p; agentSessions = s; lock.unlock()
             }
 
             if group.wait(timeout: .now() + 20) == .timedOut {
@@ -232,12 +235,13 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let finished = done
             let (procsNow, zombiesNow, dockerNow, chromeNow, inactiveNow, gpuNow, ollamaNow, jobsNow, pausedNow) =
                 (procs, zombies, docker, chrome, inactive, gpu, ollama, agentJobs, pausedPids)
+            let sessionsNow = agentSessions
             lock.unlock()
 
             DispatchQueue.main.async {
                 self.applyRefresh(finished: finished, procs: procsNow, zombies: zombiesNow, docker: dockerNow,
                                   chrome: chromeNow, inactive: inactiveNow, gpu: gpuNow, ollama: ollamaNow,
-                                  agentJobs: jobsNow, pausedPids: pausedNow)
+                                  agentJobs: jobsNow, pausedPids: pausedNow, agentSessions: sessionsNow)
                 self.refreshInFlightSince = nil
                 if self.refreshPending {
                     self.refreshPending = false
@@ -253,7 +257,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                               docker dockerIn: DockerStats?, chrome chromeIn: ChromeStats?,
                               inactive inactiveIn: [InactiveServerGroup], gpu gpuIn: GPUMemoryInfo?,
                               ollama ollamaIn: OllamaStatus?, agentJobs agentJobsIn: AgentJobsReport,
-                              pausedPids pausedIn: Set<Int32>) {
+                              pausedPids pausedIn: Set<Int32>,
+                              agentSessions sessionsIn: [PressurePlanner.AgentSessionUsage]) {
         let procs = finished.contains("processes") ? procsIn : appState.processes
         let zombies = finished.contains("zombies") ? zombiesIn : appState.zombies
         let docker = finished.contains("docker") ? dockerIn : appState.dockerStats
@@ -263,6 +268,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let ollama = finished.contains("ollama") ? ollamaIn : appState.ollamaStatus
         let agentJobs = finished.contains("agent jobs") ? agentJobsIn : appState.agentJobs
         let pausedPids = finished.contains("agent jobs") ? pausedIn : appState.pausedPids
+        let agentSessions = finished.contains("agent jobs") ? sessionsIn : appState.agentSessions
         do {
             // electron depends on procs
             let electron = getElectronStats(processes: procs)
@@ -280,6 +286,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.appState.processes = procs
                 if agentJobs != self.appState.agentJobs { self.appState.agentJobs = agentJobs }
                 if pausedPids != self.appState.pausedPids { self.appState.pausedPids = pausedPids }
+                if agentSessions != self.appState.agentSessions { self.appState.agentSessions = agentSessions }
                 self.appState.zombies = zombies
                 self.notifyNewZombies(zombies)
                 self.appState.dockerStats = docker
@@ -478,6 +485,29 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 terminateThenKill(pids)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
+            }
+
+        case .endAgentSessions(let chosen, let idleOnly):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let sessions = AgentRoom.stillToEnd(chosen, now: getAgentSessionUsage(), idleOnly: idleOnly)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard !sessions.isEmpty else {
+                        self.appState.pauseMessage = "Ended nothing: the sessions work again or are gone"
+                        self.refreshData()
+                        return
+                    }
+                    let text = AgentRoom.endConfirmText(sessions)
+                    guard UserPrompt.confirm(title: text.title, message: text.message,
+                                             action: sessions.count == 1 ? "End session" : "End sessions") else { return }
+                    let pids = sessions.flatMap(\.pids)
+                    let names = sessions.map(AgentRoom.title).joined(separator: ", ")
+                    appendGuardrailLog("Ended agent sessions from the popover: \(names)")
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        terminateThenKill(pids)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.refreshData() }
+                    }
+                }
             }
 
         case .showReport:

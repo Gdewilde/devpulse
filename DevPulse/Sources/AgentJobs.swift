@@ -411,17 +411,47 @@ func getAgentSessionUsage(rows: [PSRow]? = nil, now: Date = Date()) -> [Pressure
         let folder = cwd.map { ($0 as NSString).lastPathComponent } ?? "unknown folder"
         let label = claudeSessionLabel(name: r.name, args: r.args).map { "\(folder), \($0)" } ?? folder
         var idle: Int?
-        if k == "claude", let cwd, let last = newestClaudeTranscript(cwd: cwd) {
+        let record = k == "claude" ? readClaudeSessionRecord(pid: r.pid) : nil
+        if let record {
+            // Claude Code's own status is exact for this one session.
+            idle = record.status == "idle" ? max(0, Int(now.timeIntervalSince(record.statusSince))) : 0
+        } else if k == "claude", let cwd, let last = newestClaudeTranscript(cwd: cwd) {
             idle = max(0, Int(now.timeIntervalSince(last)))
         }
         return .init(pid: r.pid, kind: k, label: label, pids: tree,
                      memoryMB: treeRows.reduce(0) { $0 + $1.rssMB },
                      cpuPercent: treeRows.reduce(0) { $0 + $1.cpuPercent },
-                     idleSec: idle)
+                     idleSec: idle, name: record?.name, status: record?.status)
     }
 }
 
-/// When a Claude Code session in `cwd` last wrote a transcript. Claude Code
+/// What Claude Code records about one running session.
+struct ClaudeSessionRecord: Equatable {
+    let name: String?
+    /// "busy", "idle", "shell" (runs a command), "waiting"…
+    let status: String
+    let statusSince: Date
+}
+
+/// Claude Code (2.1 and later) keeps ~/.claude/sessions/<pid>.json for each
+/// running session, with its name and a live status. nil when there is none.
+func readClaudeSessionRecord(pid: Int32, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ClaudeSessionRecord? {
+    let url = home.appendingPathComponent(".claude/sessions/\(pid).json")
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return parseClaudeSessionRecord(data, pid: pid)
+}
+
+func parseClaudeSessionRecord(_ data: Data, pid: Int32) -> ClaudeSessionRecord? {
+    guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          (obj["pid"] as? NSNumber)?.int32Value == pid,
+          let status = obj["status"] as? String,
+          let ms = (obj["statusUpdatedAt"] as? NSNumber)?.doubleValue else { return nil }
+    let name = (obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    return ClaudeSessionRecord(name: name, status: status, statusSince: Date(timeIntervalSince1970: ms / 1000))
+}
+
+/// When a Claude Code session in `cwd` last wrote a transcript. Used only
+/// when Claude Code keeps no session record (versions before 2.1). Claude Code
 /// keeps them in ~/.claude/projects/<cwd with every non-alphanumeric
 /// character as "-">/. Two sessions in one folder share the newest time, so
 /// both count as active when either one is: the safe side.
