@@ -2973,7 +2973,7 @@ struct DiskWatchSection: View {
 
     /// Shown when worktrees can go, or when one folder changes a lot.
     static func isVisible(_ state: AppState) -> Bool {
-        (state.worktreeSummary?.removable ?? 0) > 0 || (state.topChurn?.count ?? 0) >= 1000
+        (state.worktreeSummary?.removable ?? 0) > 0 || (state.topChurn?.count ?? 0) >= 1000 || state.topGrowth != nil
     }
 
     var body: some View {
@@ -2994,7 +2994,26 @@ struct DiskWatchSection: View {
                         .controlSize(.small)
                 }
             }
-            if let c = state.topChurn, c.count >= 1000 {
+            if let g = state.topGrowth {
+                Button { onAction(.showChurn) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "externaldrive.badge.plus")
+                            .font(.system(size: 10)).foregroundStyle(.orange).frame(width: 14)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Grows fast: \(shortPath(g.group))")
+                                .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                            Text(String(format: "+%@ in %.1f h · %@ now", formatMB(g.growthMB), g.hours, formatMB(g.mb))
+                                 + (ChurnRules.describe(g.group).map { " · \($0)" } ?? ""))
+                                .font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("This folder takes the disk space. Copy the command that shows more: devpulse churn")
+            }
+            if let c = state.topChurn, c.count >= 1000, c.group != state.topGrowth?.group {
                 Button { onAction(.showChurn) } label: {
                     HStack(spacing: 8) {
                         Image(systemName: "waveform.path.ecg")
