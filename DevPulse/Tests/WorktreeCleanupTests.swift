@@ -372,4 +372,51 @@ final class WorktreeCleanupTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(start), 5, "no block on a FIFO")
         XCTAssertLessThan(Date().timeIntervalSince(d), 60, "an odd .git counts as active now")
     }
+
+    /// Second adversarial round: a file named HEAD, a rebase in progress,
+    /// a clean filter.
+    func testSecondAdversarialRound() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        let main = root.appendingPathComponent("repo").path
+        try fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        func git(_ args: String..., in dir: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0"] + args
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit()
+        }
+        git("init", "-q", "-b", "main", in: main)
+        try "x".write(toFile: main + "/HEAD", atomically: true, encoding: .utf8)
+        try "a=1\n".write(toFile: main + "/config.ini", atomically: true, encoding: .utf8)
+        git("add", ".", in: main)
+        git("commit", "-qm", "base", in: main)
+
+        let a = root.appendingPathComponent("a").path
+        git("worktree", "add", "-q", a, "-b", "a", in: main)
+        git("checkout", "-q", "--detach", in: a)
+        git("commit", "-q", "--allow-empty", "-m", "lost", in: a)
+        git("checkout", "-q", "a", in: a)
+        XCTAssertTrue(WorktreeScanner.hasReflogOnlyCommits(a), "a file named HEAD must not hide the reflog")
+
+        let b = root.appendingPathComponent("b").path
+        git("worktree", "add", "-q", b, "-b", "b", in: main)
+        XCTAssertFalse(WorktreeScanner.hasFilteredFiles(b))
+        try "config.ini filter=redact\n".write(toFile: main + "/.git/info/attributes", atomically: true, encoding: .utf8)
+        XCTAssertTrue(WorktreeScanner.hasFilteredFiles(b))
+
+        let admin = try XCTUnwrap(WorktreeScanner.gitDir(ofWorktree: b))
+        XCTAssertTrue(fm.fileExists(atPath: admin + "/HEAD"))
+        XCTAssertFalse(WorktreeScanner.hasMountInside(b))
+    }
+
+    func testOperationInProgressKeeps() {
+        var f = WorktreeFacts()
+        f.lastActivity = .distantPast
+        f.merged = true
+        f.operationInProgress = "a rebase"
+        XCTAssertEqual(WorktreeRules.verdict(f, now: now), .keep("a rebase in progress"))
+    }
 }

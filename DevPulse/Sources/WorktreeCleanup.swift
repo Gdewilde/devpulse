@@ -52,9 +52,14 @@ struct WorktreeFacts: Equatable {
     /// Files git cannot delete (immutable flag, or a folder without write
     /// permission): git worktree remove would leave half a folder.
     var undeletable = false
-    /// A deleted worktree whose git data still holds commits in no branch:
-    /// prune would delete them.
-    var pruneLosesCommits = false
+    /// A rebase, merge, cherry-pick, revert or bisect in progress, or an
+    /// index.lock: work that lives only in the worktree's git data.
+    var operationInProgress: String?
+    /// A mounted volume inside the folder: git would delete its files.
+    var mountInside = false
+    /// Tracked files with a clean filter: the content check sees only the
+    /// filtered content, so an edit can hide.
+    var filtered = false
     /// The worktree path is a symlink: find does not look inside it, and
     /// git worktree remove deletes the contents of its target.
     var isSymlink = false
@@ -88,9 +93,7 @@ enum WorktreeRules {
         if f.locked { return .keep("locked") }
         if f.offline { return .keep("folder not found, and its parent folder neither (an offline disk?)") }
         if f.isSymlink { return .keep("the worktree path is a symlink") }
-        if f.prunable {
-            return f.pruneLosesCommits ? .keep("deleted folder, but its git data holds commits in no branch") : .prune
-        }
+        if f.prunable { return .prune }
         if let m = f.managedBy { return .keep("managed by \(m)") }
         if f.inUse { return .keep("a process works in it") }
         if f.containsWorktree { return .keep("another worktree is inside it") }
@@ -108,7 +111,10 @@ enum WorktreeRules {
         if let v = verdictBeforeStatus(f, now: now) { return v }
         if f.dirty { return .keep("has uncommitted changes") }
         if f.hiddenChanges { return .keep("has files marked skip-worktree or assume-unchanged") }
+        if let op = f.operationInProgress { return .keep("\(op) in progress") }
+        if f.mountInside { return .keep("a disk is mounted inside it") }
         if f.contentChanged { return .keep("has tracked files that differ from the last commit") }
+        if f.filtered { return .keep("has tracked files with a clean filter (the content check cannot see past it)") }
         if f.nestedGit { return .keep("has a nested .git folder (another repo inside)") }
         if f.undeletable { return .keep("has files that cannot be deleted (locked flag or no write permission)") }
         if f.reflogOnlyCommits { return .keep("has commits in its own reflog that are in no branch") }
@@ -278,16 +284,15 @@ enum WorktreeScanner {
             // be offline, and prune would delete the worktree's git data.
             let parent = (e.path as NSString).deletingLastPathComponent
             if fm.isReadableFile(atPath: parent) { f.prunable = true } else { f.offline = true }
-            if f.prunable, let admin = adminDir(for: e.path, repo: repo) {
-                f.pruneLosesCommits = hasReflogOnlyCommits(gitDir: admin)
-            }
         } else {
             f.prunable = e.prunable
             var st = stat()
             f.isSymlink = lstat(e.path, &st) == 0 && st.st_mode & S_IFMT == S_IFLNK
         }
         f.managedBy = WorktreeRules.manager(of: e.path)
-        let realPath = URL(fileURLWithPath: e.path).resolvingSymlinksInPath().path
+        // lsof gives the real path; git keeps the path as it was given
+        // (a renamed case, a symlink). Compare with both.
+        let realPath = realCasePath(e.path) ?? URL(fileURLWithPath: e.path).resolvingSymlinksInPath().path
         f.inUse = cwds.map { list in list.contains { WorktreeRules.isInside($0, e.path) || WorktreeRules.isInside($0, realPath) } } ?? true
         f.containsWorktree = otherWorktrees.contains { $0 != e.path && WorktreeRules.isInside($0, e.path) }
         if let b = e.branch { f.upstreamGone = gone.contains(b) }
@@ -298,6 +303,17 @@ enum WorktreeScanner {
         if let v = WorktreeRules.verdictBeforeStatus(f, now: now) { return v }
 
         // The slow checks, only for worktrees that may go.
+        if let admin = gitDir(ofWorktree: e.path) {
+            let fm = FileManager.default
+            let ops: [(String, String)] = [("rebase-merge", "a rebase"), ("rebase-apply", "a rebase"), ("MERGE_HEAD", "a merge"),
+                                           ("CHERRY_PICK_HEAD", "a cherry-pick"), ("REVERT_HEAD", "a revert"),
+                                           ("sequencer", "a cherry-pick or revert"), ("BISECT_LOG", "a bisect"),
+                                           ("index.lock", "a git command (index.lock)")]
+            f.operationInProgress = ops.first { fm.fileExists(atPath: admin + "/" + $0.0) }?.1
+        } else {
+            f.operationInProgress = "an unknown git state (no readable .git file)"
+        }
+        f.mountInside = hasMountInside(e.path)
         // A git status that fails or times out counts as dirty: keep it.
         // Explicit flags: the user's config can hide untracked files.
         // A folder git cannot read gives only a warning on stderr: dirty.
@@ -314,6 +330,7 @@ enum WorktreeScanner {
         }
         if !f.dirty && !f.hiddenChanges {
             f.contentChanged = hasContentChanges(e.path)
+            if !f.contentChanged { f.filtered = hasFilteredFiles(e.path) }
         }
         if !f.dirty && !f.hiddenChanges && !f.contentChanged {
             f.nestedGit = hasNestedGit(e.path)
@@ -359,13 +376,69 @@ enum WorktreeScanner {
         return d.status != 0 || !d.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    /// The worktree's own git folder, from its .git file (only a small
+    /// regular file is read; a relative gitdir line is resolved).
+    static func gitDir(ofWorktree path: String) -> String? {
+        let gitFile = path + "/.git"
+        var st = stat()
+        guard lstat(gitFile, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size < 4096,
+              let text = try? String(contentsOfFile: gitFile, encoding: .utf8),
+              let line = text.split(separator: "\n").first(where: { $0.hasPrefix("gitdir: ") }) else { return nil }
+        var dir = String(line.dropFirst(8)).trimmingCharacters(in: .whitespaces)
+        if !dir.hasPrefix("/") { dir = path + "/" + dir }
+        return dir
+    }
+
+    /// A mounted file system at or below `path` (other than the one it is on).
+    static func hasMountInside(_ path: String) -> Bool {
+        var mounts: UnsafeMutablePointer<statfs>?
+        let n = getmntinfo(&mounts, MNT_NOWAIT)
+        guard n > 0, let mounts else { return true }
+        let real = realCasePath(path) ?? path
+        for i in 0..<Int(n) {
+            let on = withUnsafePointer(to: mounts[i].f_mntonname) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+            }
+            if on != "/" && (WorktreeRules.isInside(on, path) || WorktreeRules.isInside(on, real)) { return true }
+        }
+        return false
+    }
+
+    /// The path as the file system stores it (real case, no symlinks).
+    static func realCasePath(_ path: String) -> String? {
+        let fd = open(path, O_RDONLY)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &buf) != -1 else { return nil }
+        return String(cString: buf)
+    }
+
+    /// Any tracked file with a filter attribute. True when git fails.
+    static func hasFilteredFiles(_ path: String) -> Bool {
+        let files = git(["ls-files", "-z"], in: path)
+        guard files.status == 0 else { return true }
+        if files.out.isEmpty { return false }
+        let attrs = git(["check-attr", "-z", "--stdin", "filter"], in: path, input: files.out)
+        guard attrs.status == 0 else { return true }
+        // -z output: path NUL attribute NUL value NUL
+        let parts = attrs.out.split(separator: "\0", omittingEmptySubsequences: false)
+        var i = 2
+        while i < parts.count {
+            if parts[i] != "unspecified" && parts[i] != "unset" { return true }
+            i += 3
+        }
+        return false
+    }
+
     /// Any file with an immutable flag, or a folder without write
     /// permission. True when find fails or takes more than 2 minutes.
     static func hasUndeletableFiles(_ path: String) -> Bool {
         let p = Process()
         let pipe = Pipe()
         p.executableURL = URL(fileURLWithPath: "/usr/bin/find")
-        p.arguments = [path, "(", "-flags", "+uchg", "-o", "-flags", "+schg", "-o", "-type", "d", "!", "-perm", "-u+w", ")", "-print", "-quit"]
+        p.arguments = [path, "(", "-flags", "+uchg", "-o", "-flags", "+schg", "-o", "-flags", "+uappnd", "-o", "-flags", "+sappnd",
+                       "-o", "-acl", "-o", "-type", "d", "!", "-perm", "-u+w", ")", "-print", "-quit"]
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return true }
@@ -389,10 +462,6 @@ enum WorktreeScanner {
         return nil
     }
 
-    static func hasReflogOnlyCommits(gitDir: String) -> Bool {
-        hasReflogOnlyCommits(gitDir, extra: ["--git-dir=" + gitDir])
-    }
-
     /// Commits in the worktree's own HEAD reflog that no branch, remote
     /// or tag holds (made on a detached HEAD, then left), and refs that
     /// live only in this worktree. True when git fails.
@@ -403,8 +472,10 @@ enum WorktreeScanner {
         let own = git(["for-each-ref", "--format=%(refname)", "refs/worktree", "refs/bisect"], in: path)
         guard own.status == 0 else { return true }
         if !own.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return true }
-        let log = git(["rev-list", "--walk-reflogs", "HEAD"], in: path)
-        // No reflog (status 128 with an empty log) is fine: nothing to lose.
+        // "--": a file named HEAD must not make the argument ambiguous.
+        // No reflog gives status 0 and no output; any failure keeps it.
+        let log = git(["rev-list", "--walk-reflogs", "HEAD", "--"], in: path)
+        guard log.status == 0 else { return true }
         let shas = Set(log.out.split(separator: "\n").map(String.init).filter { $0.count >= 40 })
         guard !shas.isEmpty else { return false }
         let left = git(["rev-list", "--stdin", "--not", "--branches", "--remotes", "--tags"], in: path,
@@ -590,7 +661,7 @@ enum WorktreeScanner {
         p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
         // Read real file content: no fsmonitor, no untracked cache, and full
         // stat checks. These settings can hide changes from git status.
-        p.arguments = ["-C", dir, "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+        p.arguments = ["-C", dir, "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
                        "-c", "core.trustctime=true", "-c", "core.checkStat=default", "-c", "core.ignoreStat=false"] + args
         p.standardOutput = pipe
         let errURL = FileManager.default.temporaryDirectory.appendingPathComponent("devpulse-git-\(UUID().uuidString).err")
@@ -685,20 +756,9 @@ enum WorktreeCleaner {
                 }
             }
         }
-        // git worktree remove deletes its own git data: no prune for it.
-        // For a folder that is gone (its parent is there), prune only git
-        // data older than 3 months, as git gc does.
-        // git worktree prune acts on every missing worktree of the repo: skip
-        // the repo when one of them may be on an offline disk.
-        let fm = FileManager.default
-        for repo in report.prunableRepos {
-            let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
-            let offline = entries.contains { e in
-                !fm.fileExists(atPath: e.path) && !fm.isReadableFile(atPath: (e.path as NSString).deletingLastPathComponent)
-            }
-            if offline { continue }
-            WorktreeScanner.git(["worktree", "prune", "--expire=3.months.ago"], in: repo)
-        }
+        // No git worktree prune, ever: it acts on every missing worktree of
+        // a repo (offline disks too), and deletes commits that only a
+        // deleted worktree's git data holds. "prune" items are only shown.
         WorktreeScanner.invalidateCache()
         if !result.removed.isEmpty {
             appendGuardrailLog("Worktrees removed: \(result.removed.count) (\(formatMB(result.freedMB)))")
