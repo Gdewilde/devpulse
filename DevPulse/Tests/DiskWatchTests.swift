@@ -70,4 +70,17 @@ final class OffenderRulesTests: XCTestCase {
         log.record(name: "Chrome", kind: "largest", mb: 1, at: t.addingTimeInterval(2 * 3600))
         XCTAssertEqual(log.offenders(now: t.addingTimeInterval(2 * 3600)).first?.episodes, 2)
     }
+
+    func testRepeatNoticeIsNotSentAgainAfterARestart() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let now = Date()
+        let log = OffenderLog(directory: dir)
+        for h in [9.0, 5, 1] { log.record(name: "fseventsd", kind: "overLimit", mb: 9000, at: now.addingTimeInterval(-h * 3600)) }
+        XCTAssertEqual(log.newRepeatNotices(now: now), ["fseventsd"])
+        XCTAssertEqual(log.newRepeatNotices(now: now), [])
+        let restarted = OffenderLog(directory: dir)
+        XCTAssertEqual(restarted.newRepeatNotices(now: now), [], "the date is kept on disk")
+        XCTAssertEqual(restarted.newRepeatNotices(now: now.addingTimeInterval(86400 + 60)), ["fseventsd"])
+    }
 }
