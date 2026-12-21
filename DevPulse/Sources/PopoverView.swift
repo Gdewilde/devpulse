@@ -2986,7 +2986,7 @@ struct DiskWatchSection: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text("\(w.removable) of \(w.total) worktrees can go")
                             .font(.system(size: 11))
-                        Text("Merged or idle, all work in commits · \(formatMB(w.mb))")
+                        Text("All work in commits · \(formatMB(w.mb))")
                             .font(.system(size: 9)).foregroundStyle(.tertiary)
                     }
                     Spacer()
