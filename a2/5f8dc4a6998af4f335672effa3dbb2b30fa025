@@ -1,0 +1,27 @@
+DevPulse/Sources/DiskFinds.swift
+  s_aced22c3ab8bb4::t_9ae9a754d0f28d 1-275
+DevPulse/Sources/CLI+Disk.swift
+  s_aced22c3ab8bb4::t_8bfcab5583bb4e 43-45,64-68
+DevPulse/Sources/DiskWatch.swift
+  s_aced22c3ab8bb4::t_7eacee53855346 97,111-113,117-120,177,181-183,185-187,195-227
+DevPulse/Tests/DiskFindsTests.swift
+  s_aced22c3ab8bb4::t_ae1deb71a87ae2 1-83
+README.md
+  s_aced22c3ab8bb4::t_28f192d8bb0a65 127,433
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a25f8dc4a6998af4f335672effa3dbb2b30fa025",
+  "prompts": {},
+  "sessions": {
+    "s_aced22c3ab8bb4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f97a6d1-1f3d-4dad-9adc-e24031f34540",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
