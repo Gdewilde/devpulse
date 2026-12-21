@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules", "worktrees", "churn", "timeline", "doctor",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "offenders", "rules", "worktrees", "churn", "timeline", "doctor",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -56,6 +56,8 @@ enum CLI {
         case "resume":            return runResume(flags: flags, json: json)
         case "budget":            return runBudget(flags: flags, json: json)
         case "disk":              return runDisk(flags: flags, json: json)
+        case "prune":             return runPrune(flags: flags, json: json)
+        case "size":              return runSize(flags: flags, json: json)
         case "offenders":         return runOffenders(flags: flags, json: json)
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
@@ -817,6 +819,12 @@ enum CLI {
                                        deletes only the safe ones (package
                                        caches, Docker build cache, old DerivedData);
                                        add --node-modules for ones idle 30+ days
+          prune [--clean] [--only a,b] each tool's own cache prune (docker, pnpm,
+                                       uv, brew, npm, yarn, bun, go, pip,
+                                       simulators); skips a tool that is
+                                       working; --clean runs them and measures
+          size <path>…                 what a folder uses, and what deleting it
+                                       frees at least (APFS clones counted once)
           doctor                       one list: memory, swap room, disk and time
                                        to full, fseventsd, file changes, Docker,
                                        repeat offenders. Exits 1 when to act
