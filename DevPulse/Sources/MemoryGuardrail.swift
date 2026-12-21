@@ -290,8 +290,15 @@ final class MemoryGuardrail {
         snoozed = snoozed.filter { $0.value > now }
 
         let totalMB = Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)
+        // An agent CLI group ("Claude CLI") is never offered whole: only its
+        // idle sessions, named one by one.
+        var candidates = withDaemonFootprints(procs.map(candidate(for:)))
+        if candidates.contains(where: { PressurePlanner.agentKind(forGroup: $0.name) != nil }) {
+            candidates = PressurePlanner.replacingAgentGroups(
+                candidates, sessions: getAgentSessionUsage(), totalRAMMB: totalMB)
+        }
         var plan = PressurePlanner.plan(
-            candidates: withDaemonFootprints(procs.map(candidate(for:))),
+            candidates: candidates,
             totalRAMMB: totalMB,
             ceilingMB: ceilingMB,
             snoozed: Set(snoozed.keys)
@@ -324,6 +331,17 @@ final class MemoryGuardrail {
                 let what = PressurePlanner.daemonRemedies[name]?.what ?? ""
                 lines.append("\(name) uses \(format(mb: mb)). \(what) DevPulse cannot stop it, but a restart frees this memory\(DaemonRestartHelper.isInstalled ? "" : ": macOS asks for your password"). launchd starts \(name) again within a minute. Terminals and Claude sessions keep running.")
                 buttons.append("Restart \(name)")
+            case .kill(let c, _) where !c.agentSessions.isEmpty:
+                let kind = PressurePlanner.agentTitle(c.agentSessions[0].kind)
+                var line = "\(c.displayName) use \(format(mb: c.memoryMB)) together:"
+                for s in c.agentSessions {
+                    let idle = s.idleSec.map { ", idle \(PressurePlanner.idleText($0))" } ?? ""
+                    line += "\n• \(s.label) (\(format(mb: s.memoryMB))\(idle))"
+                }
+                line += "\nEnd stops only these sessions, and any job they still run. Their conversations are saved: claude --resume opens them again."
+                line += " The other \(c.agentSessionsKept) \(kind) session\(c.agentSessionsKept == 1 ? "" : "s") keep running. DevPulse never offers a session that worked in the last 10 minutes."
+                lines.append(line)
+                buttons.append("End \(c.displayName)")
             case .kill(let c, let lastResort):
                 var line = "\(c.displayName) uses \(format(mb: c.memoryMB))."
                 if lastResort { line += " It is an editor or terminal and can hold unsaved work." }

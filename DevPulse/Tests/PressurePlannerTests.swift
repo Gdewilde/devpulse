@@ -201,3 +201,77 @@ final class SwapRoomTests: XCTestCase {
         XCTAssertEqual(PressurePlanner.swapRoomFloorMB(totalRAMMB: 128 * 1024), 32 * 1024)
     }
 }
+
+/// One "Kill Claude CLI" answer must never end every agent session again.
+final class AgentSessionPlannerTests: XCTestCase {
+
+    private let ram = 64 * 1024
+
+    private func c(_ name: String, _ mb: Int, app: String? = nil) -> PressurePlanner.Candidate {
+        .init(name: name, displayName: name, memoryMB: mb, pids: [1000],
+              appBundleName: app, canSignal: true, hardProtected: false, softProtected: false)
+    }
+
+    private func s(_ pid: Int32, _ mb: Int, cpu: Double = 0, idle: Int? = 3600,
+                   kind: String = "claude") -> PressurePlanner.AgentSessionUsage {
+        .init(pid: pid, kind: kind, label: "repo\(pid)", pids: [pid, pid + 1000],
+              memoryMB: mb, cpuPercent: cpu, idleSec: idle)
+    }
+
+    /// The 21 Dec 2026 case: one "Kill Claude CLI" answer ended 20 sessions.
+    /// Working sessions are never chosen: high CPU, a recent transcript
+    /// write, or an unknown idle time.
+    func testWorkingSessionsNeverChosen() {
+        let sessions = [s(1, 3_000, cpu: 40), s(2, 2_500, idle: 120), s(3, 2_000, idle: nil), s(4, 300)]
+        XCTAssertEqual(PressurePlanner.idleSessionsToEnd(sessions, reliefMB: 3_276).map(\.pid), [4])
+    }
+
+    func testLargestIdleFirstUntilEnoughIsFreed() {
+        let sessions = [s(1, 1_000), s(2, 2_500), s(3, 1_500), s(4, 900), s(5, 500, cpu: 30)]
+        XCTAssertEqual(PressurePlanner.idleSessionsToEnd(sessions, reliefMB: 3_276).map(\.pid), [2, 3])
+    }
+
+    func testAtMostFiveAndOneAlwaysKept() {
+        let many = (1...9).map { s(Int32($0), 400) }
+        XCTAssertEqual(PressurePlanner.idleSessionsToEnd(many, reliefMB: 100_000).count, 5)
+
+        let allIdle = [s(1, 2_000), s(2, 2_000)]
+        XCTAssertEqual(PressurePlanner.idleSessionsToEnd(allIdle, reliefMB: 100_000).map(\.pid), [1])
+        XCTAssertTrue(PressurePlanner.idleSessionsToEnd([s(1, 5_000)], reliefMB: 1).isEmpty)
+    }
+
+    func testAgentGroupReplacedByIdleSessionsOnly() {
+        let group = c("Claude CLI", 4_700)
+        let chrome = c("Chrome", 20_000, app: "Google Chrome")
+        let sessions = [s(1, 2_000), s(2, 1_800), s(3, 900, cpu: 50)]
+        let out = PressurePlanner.replacingAgentGroups([chrome, group], sessions: sessions, totalRAMMB: ram)
+        XCTAssertEqual(out.count, 2)
+        XCTAssertEqual(out[0], chrome)
+        XCTAssertEqual(out[1].agentSessions.map(\.pid), [1, 2])
+        XCTAssertEqual(out[1].memoryMB, 3_800)
+        XCTAssertEqual(out[1].pids, [1, 1001, 2, 1002])
+        XCTAssertEqual(out[1].agentSessionsKept, 1)
+        XCTAssertEqual(out[1].displayName, "2 idle Claude Code sessions")
+        XCTAssertEqual(out[1].name, "Claude CLI")
+    }
+
+    func testAgentGroupDroppedWhenAllSessionsWork() {
+        let out = PressurePlanner.replacingAgentGroups(
+            [c("Claude CLI", 4_700)], sessions: [s(1, 2_000, cpu: 20), s(2, 2_700, idle: 30)], totalRAMMB: ram)
+        XCTAssertTrue(out.isEmpty)
+    }
+
+    /// Too little idle memory to help: the planner offers nothing for the
+    /// agents, so the prompt does not trade their work for no relief.
+    func testSmallIdleSessionsNotOffered() {
+        let cands = PressurePlanner.replacingAgentGroups(
+            [c("Claude CLI", 4_700)], sessions: [s(1, 600), s(2, 4_100, cpu: 60)], totalRAMMB: ram)
+        XCTAssertTrue(PressurePlanner.plan(candidates: cands, totalRAMMB: ram).isEmpty)
+    }
+
+    func testOtherAgentKindsGrouped() {
+        XCTAssertEqual(PressurePlanner.agentKind(forGroup: "Claude CLI"), "claude")
+        XCTAssertEqual(PressurePlanner.agentKind(forGroup: "codex"), "codex")
+        XCTAssertNil(PressurePlanner.agentKind(forGroup: "Chrome"))
+    }
+}

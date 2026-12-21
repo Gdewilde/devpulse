@@ -384,6 +384,58 @@ func readPSTable() -> [PSRow] {
     return parsePSTable(String(data: data, encoding: .utf8) ?? "")
 }
 
+/// Each agent CLI session of this user, with its process tree, memory, CPU
+/// and idle time. An agent CLI started by another one is part of the outer
+/// session. Idle time comes from the newest Claude Code transcript in the
+/// session's folder; for other kinds it is unknown, so they count as busy.
+func getAgentSessionUsage(rows: [PSRow]? = nil, now: Date = Date()) -> [PressurePlanner.AgentSessionUsage] {
+    let rows = rows ?? readPSTable()
+    let uid = getuid()
+    let byPid = Dictionary(rows.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+    func kind(_ r: PSRow) -> String? { AgentCLI.kind(name: r.name, args: r.args) }
+    func hasAgentAncestor(_ r: PSRow) -> Bool {
+        var cur = r.ppid
+        var hops = 0
+        while cur > 1, hops < 64, let p = byPid[cur] {
+            if kind(p) != nil { return true }
+            cur = p.ppid
+            hops += 1
+        }
+        return false
+    }
+    return rows.compactMap { r -> PressurePlanner.AgentSessionUsage? in
+        guard r.uid == uid, r.pid != getpid(), let k = kind(r), !hasAgentAncestor(r) else { return nil }
+        let tree = [r.pid] + AgentJobAttribution.descendants(of: r.pid, rows: rows)
+        let treeRows = tree.compactMap { byPid[$0] }
+        let cwd = processCwd(r.pid)
+        let folder = cwd.map { ($0 as NSString).lastPathComponent } ?? "unknown folder"
+        let label = claudeSessionLabel(name: r.name, args: r.args).map { "\(folder), \($0)" } ?? folder
+        var idle: Int?
+        if k == "claude", let cwd, let last = newestClaudeTranscript(cwd: cwd) {
+            idle = max(0, Int(now.timeIntervalSince(last)))
+        }
+        return .init(pid: r.pid, kind: k, label: label, pids: tree,
+                     memoryMB: treeRows.reduce(0) { $0 + $1.rssMB },
+                     cpuPercent: treeRows.reduce(0) { $0 + $1.cpuPercent },
+                     idleSec: idle)
+    }
+}
+
+/// When a Claude Code session in `cwd` last wrote a transcript. Claude Code
+/// keeps them in ~/.claude/projects/<cwd with every non-alphanumeric
+/// character as "-">/. Two sessions in one folder share the newest time, so
+/// both count as active when either one is: the safe side.
+func newestClaudeTranscript(cwd: String) -> Date? {
+    let encoded = String(cwd.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+    let dir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/projects/\(encoded)")
+    guard let files = try? FileManager.default.contentsOfDirectory(
+        at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
+    return files.filter { $0.pathExtension == "jsonl" }
+        .compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        .max()
+}
+
 /// Current agent jobs. One `ps` call plus a libproc cwd lookup for each agent
 /// session and each reparented heavy process: cheap enough for every refresh.
 func getAgentJobs(rows: [PSRow]? = nil) -> AgentJobsReport {

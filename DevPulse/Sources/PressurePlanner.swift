@@ -50,6 +50,102 @@ enum PressurePlanner {
         let canSignal: Bool
         let hardProtected: Bool
         let softProtected: Bool
+        /// Set when the candidate is a choice of idle agent CLI sessions, not
+        /// the whole group. The prompt names each one.
+        var agentSessions: [AgentSessionUsage] = []
+        /// Sessions of this kind that keep running after the kill.
+        var agentSessionsKept: Int = 0
+    }
+
+    // MARK: Agent CLI sessions
+
+    /// One agent CLI session (Claude Code, Codex…) and its process tree.
+    struct AgentSessionUsage: Equatable {
+        let pid: Int32
+        let kind: String
+        let label: String
+        /// The session and its descendants.
+        let pids: [Int32]
+        let memoryMB: Int
+        /// Recent CPU of the whole tree, as `ps` reports it.
+        let cpuPercent: Double
+        /// Seconds since the session last wrote its transcript. nil: unknown.
+        let idleSec: Int?
+    }
+
+    /// The group names `getTopProcesses` gives agent CLIs.
+    static func agentKind(forGroup name: String) -> String? {
+        if name == "Claude CLI" { return "claude" }
+        return AgentCLI.names.contains(name) ? name : nil
+    }
+
+    static let busyCPUPercent = 5.0
+    static let busyIdleSec = 600
+
+    /// A session that works, or may work, is never offered: on 21 Dec 2026 one
+    /// "Kill Claude CLI" answer ended all 20 sessions, the working ones too.
+    static func isBusy(_ s: AgentSessionUsage) -> Bool {
+        if s.cpuPercent >= busyCPUPercent { return true }
+        guard let idle = s.idleSec else { return true }
+        return idle < busyIdleSec
+    }
+
+    /// The idle sessions to offer, largest first, until together they free
+    /// `reliefMB`. At most `maxCount`, and at least one session of the kind
+    /// always keeps running. Empty when none is idle.
+    static func idleSessionsToEnd(
+        _ sessions: [AgentSessionUsage], reliefMB: Int, maxCount: Int = 5
+    ) -> [AgentSessionUsage] {
+        var out: [AgentSessionUsage] = []
+        var freed = 0
+        for s in sessions.filter({ !isBusy($0) }).sorted(by: { $0.memoryMB > $1.memoryMB }) {
+            guard out.count < maxCount, freed < reliefMB else { break }
+            out.append(s)
+            freed += s.memoryMB
+        }
+        if !out.isEmpty && out.count == sessions.count { out.removeLast() }
+        return out
+    }
+
+    /// Replace each agent CLI group with a candidate for its idle sessions
+    /// only, or drop the group when none is idle. Other candidates stay.
+    static func replacingAgentGroups(
+        _ candidates: [Candidate], sessions: [AgentSessionUsage], totalRAMMB: Int
+    ) -> [Candidate] {
+        candidates.compactMap { c in
+            guard let kind = agentKind(forGroup: c.name) else { return c }
+            let ofKind = sessions.filter { $0.kind == kind }
+            let chosen = idleSessionsToEnd(ofKind, reliefMB: minimumReliefMB(totalRAMMB: totalRAMMB))
+            guard !chosen.isEmpty else { return nil }
+            let noun = chosen.count == 1 ? "session" : "sessions"
+            var out = Candidate(
+                name: c.name,
+                displayName: "\(chosen.count) idle \(agentTitle(kind)) \(noun)",
+                memoryMB: chosen.reduce(0) { $0 + $1.memoryMB },
+                pids: chosen.flatMap(\.pids),
+                appBundleName: nil,
+                canSignal: c.canSignal,
+                hardProtected: c.hardProtected,
+                softProtected: c.softProtected
+            )
+            out.agentSessions = chosen
+            out.agentSessionsKept = ofKind.count - chosen.count
+            return out
+        }
+    }
+
+    static func agentTitle(_ kind: String) -> String {
+        switch kind {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        case "gemini": return "Gemini CLI"
+        default: return kind
+        }
+    }
+
+    /// "3 h", "45 min"
+    static func idleText(_ sec: Int) -> String {
+        sec >= 3600 ? "\(sec / 3600) h" : "\(max(1, sec / 60)) min"
     }
 
     enum Recommendation: Equatable {
