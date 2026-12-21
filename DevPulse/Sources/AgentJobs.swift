@@ -432,7 +432,7 @@ func getAgentSessionUsage(rows: [PSRow]? = nil, now: Date = Date()) -> [Pressure
                      memoryMB: treeRows.reduce(0) { $0 + $1.rssMB },
                      cpuPercent: treeRows.reduce(0) { $0 + $1.cpuPercent },
                      idleSec: idle, name: record?.name ?? term.flatMap { $0.title.isEmpty ? nil : $0.title },
-                     status: record?.status, orcaHandle: term?.handle, orcaTitle: term?.title)
+                     status: record?.status, orcaHandle: term?.handle, orcaTitle: term?.title, cwd: cwd)
     }
 }
 
