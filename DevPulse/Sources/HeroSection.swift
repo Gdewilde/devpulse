@@ -1,0 +1,580 @@
+import SwiftUI
+
+// MARK: - Top of the popover: verdict, memory map, alerts, vitals, AI capacity
+//
+// The first screen answers one question: can this Mac keep running my agents
+// and models, and what is in the way? A sentence gives the verdict. The memory
+// map shows where the RAM goes by kind of work, and swap shows past the RAM
+// wall. Urgent things get their own row. The AI card says how much room is left
+// for models and how busy the agents are.
+
+// MARK: Palette
+
+enum MapPalette {
+    static let agents = Color(red: 0.49, green: 0.38, blue: 1.00)    // violet
+    static let models = Color(red: 0.05, green: 0.70, blue: 0.62)    // teal
+    static let browsers = Color(red: 0.25, green: 0.53, blue: 0.97)  // blue
+    static let dev = Color(red: 0.86, green: 0.42, blue: 0.85)       // orchid
+    static let apps = Color(red: 0.58, green: 0.64, blue: 0.72)      // slate
+    static let system = Color.primary.opacity(0.28)
+    static let free = Color.primary.opacity(0.07)
+    static let swap = Color.orange
+}
+
+/// A grouped surface, as in the current macOS settings and inspector panes.
+struct Surface<Content: View>: View {
+    var tint: Color? = nil
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        content
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.map { $0.opacity(0.13) } ?? Color.primary.opacity(0.05))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
+            )
+    }
+}
+
+// MARK: Memory map model
+
+struct MemoryShare: Identifiable, Equatable {
+    enum Kind: String, CaseIterable {
+        case agents, models, browsers, dev, apps, system
+
+        var label: String {
+            switch self {
+            case .agents: return "Agents"
+            case .models: return "AI models"
+            case .browsers: return "Browsers"
+            case .dev: return "Dev tools"
+            case .apps: return "Apps"
+            case .system: return "System"
+            }
+        }
+
+        var color: Color {
+            switch self {
+            case .agents: return MapPalette.agents
+            case .models: return MapPalette.models
+            case .browsers: return MapPalette.browsers
+            case .dev: return MapPalette.dev
+            case .apps: return MapPalette.apps
+            case .system: return MapPalette.system
+            }
+        }
+    }
+
+    let kind: Kind
+    let mb: Int
+    var id: String { kind.rawValue }
+}
+
+enum MemoryMap {
+    /// The kind of work a process group belongs to, from its display name.
+    static func kind(of name: String) -> MemoryShare.Kind {
+        let n = name.lowercased()
+        let agents = ["claude cli", "claude code", "codex", "gemini", "aider", "opencode", "cursor-agent", "amp", "goose", "copilot"]
+        let models = ["ollama", "lm studio", "lmstudio", "llama", "mlx", "jan", "msty"]
+        let browsers = ["chrome", "safari", "arc", "firefox", "comet", "dia", "brave", "edge", "webkit", "opera", "vivaldi"]
+        let dev = ["cursor", "code", "xcode", "docker", "orbstack", "node", "ghostty", "iterm", "terminal", "warp", "zed",
+                   "orca", "postgres", "java", "python", "bun", "deno", "tsserver", "ruby", "go", "rust", "simulator",
+                   "android", "jetbrains", "intellij", "webstorm", "colima", "redis", "mysql", "git"]
+        if n == "claude" || agents.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .agents }
+        if models.contains(where: { n.hasPrefix($0) }) { return .models }
+        if browsers.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .browsers }
+        if dev.contains(where: { n.hasPrefix($0) }) { return .dev }
+        return .apps
+    }
+
+    /// Shares of used RAM by kind. The top process groups are sorted by kind;
+    /// heavy agent jobs move from "Dev tools" to "Agents"; loaded models count
+    /// as "AI models"; the rest of used RAM is "System and other".
+    static func shares(processes: [ProcessInfo_Memory], agentJobsMB: Int, ollamaMB: Int, usedMB: Int) -> [MemoryShare] {
+        var by: [MemoryShare.Kind: Int] = [:]
+        for p in processes { by[kind(of: p.name), default: 0] += p.memoryMB }
+        if agentJobsMB > 0 {
+            let moved = min(agentJobsMB, by[.dev] ?? 0)
+            by[.dev, default: 0] -= moved
+            by[.agents, default: 0] += moved
+        }
+        by[.models] = max(by[.models] ?? 0, ollamaMB)
+        var known = by.values.reduce(0, +)
+        if known > usedMB, known > 0 {
+            // Process footprints can add up to more than "used": scale them down.
+            let f = Double(usedMB) / Double(known)
+            for k in by.keys { by[k] = Int(Double(by[k]!) * f) }
+            known = by.values.reduce(0, +)
+        }
+        by[.system] = max(0, usedMB - known)
+        return MemoryShare.Kind.allCases.compactMap { k in
+            guard let mb = by[k], mb > 0 else { return nil }
+            return MemoryShare(kind: k, mb: mb)
+        }
+    }
+}
+
+// MARK: Verdict
+
+struct MemoryVerdict {
+    let title: String
+    let detail: String
+    let color: Color
+    let symbol: String
+
+    static func make(stats: MemoryStats, swapTrend: AppState.SwapTrend) -> MemoryVerdict {
+        let free = String(format: "%.0f GB", stats.freeGB)
+        let swap = String(format: "%.0f GB", stats.swapUsedGB)
+        switch stats.status {
+        case .critical:
+            return MemoryVerdict(
+                title: "Out of room",
+                detail: swapTrend == .rising
+                    ? "Swap is at \(swap) and grows. Pause an agent job or close an app before you start more."
+                    : "Swap is at \(swap). Pause an agent job or close an app before you start more.",
+                color: .red, symbol: "exclamationmark.octagon.fill")
+        case .warning:
+            if stats.swapUsedGB >= 1 {
+                return MemoryVerdict(
+                    title: "Tight: \(swap) on swap",
+                    detail: "\(free) of RAM is free. Start new agents or models with care.",
+                    color: .orange, symbol: "exclamationmark.triangle.fill")
+            }
+            return MemoryVerdict(title: "Tight: \(free) free",
+                                 detail: "Start new agents or models with care.",
+                                 color: .orange, symbol: "exclamationmark.triangle.fill")
+        case .healthy:
+            return MemoryVerdict(title: "Room to work",
+                                 detail: "\(free) free for agents and models.",
+                                 color: .green, symbol: "checkmark.circle.fill")
+        }
+    }
+}
+
+// MARK: Hero
+
+struct HeroSection: View {
+    @ObservedObject var state: AppState
+    var onAction: (AppAction) -> Void
+
+    private var usedMB: Int { Int(state.stats.usedGB * 1024) }
+    private var totalMB: Int { Int(state.stats.totalGB * 1024) }
+    private var swapMB: Int { Int(state.stats.swapUsedMB) }
+
+    private var shares: [MemoryShare] {
+        let jobsMB = state.agentJobs.allJobs.filter { !$0.isStopped }.reduce(0) { $0 + $1.rssMB }
+        let ollamaMB = state.ollamaStatus?.isRunning == true ? (state.ollamaStatus?.totalVRAMMB ?? 0) : 0
+        return MemoryMap.shares(processes: state.processes, agentJobsMB: jobsMB, ollamaMB: ollamaMB, usedMB: usedMB)
+    }
+
+    var body: some View {
+        let verdict = MemoryVerdict.make(stats: state.stats, swapTrend: state.swapTrend)
+        VStack(alignment: .leading, spacing: 10) {
+            // Verdict
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: verdict.symbol)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(verdict.color)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verdict.title)
+                        .font(.system(size: 19, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.primary)
+                    Text(verdict.detail)
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .combine)
+
+            // Memory map
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text("\(Int(state.stats.usedGB.rounded())) of \(Int(state.stats.totalGB.rounded())) GB used")
+                        .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    Spacer()
+                    Text(pressureText)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(pressureColor)
+                }
+                MemoryMapBar(shares: shares, totalMB: totalMB, swapMB: swapMB)
+                    .frame(height: 16)
+                MapLegend(shares: shares, swapMB: swapMB)
+            }
+
+            ForEach(alerts) { a in AlertRow(alert: a, onAction: onAction) }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 16)
+        .padding(.bottom, 10)
+    }
+
+    private var pressureText: String {
+        switch state.stats.pressureLevel {
+        case .critical: return "Pressure critical"
+        case .warning: return "Pressure raised"
+        default: return "Pressure normal"
+        }
+    }
+
+    private var pressureColor: Color {
+        switch state.stats.pressureLevel {
+        case .critical: return .red
+        case .warning: return .orange
+        default: return .secondary
+        }
+    }
+
+    private var alerts: [HeroAlert] {
+        var out: [HeroAlert] = []
+        let hours = state.diskHoursUntilFull
+        if let free = state.diskFreeMB,
+           state.diskLevel == .critical || state.diskLevel == .low || (hours ?? 99) < 48 {
+            let title: String
+            if let h = hours, h < 48 {
+                title = h < 1.5 ? "Disk full within the hour" : "Disk full in about \(Int(h.rounded())) hours"
+            } else {
+                title = "Disk almost full"
+            }
+            var detail = "\(formatMB(free)) free. Swap needs room on this disk too."
+            if let g = state.topGrowth {
+                detail = "\(formatMB(free)) free. \(g.group) grew \(formatMB(g.growthMB)) in \(Int(g.hours.rounded())) h."
+            }
+            let red = state.diskLevel == .critical || (hours ?? 99) < 12
+            out.append(HeroAlert(id: "disk", symbol: "externaldrive.fill.badge.exclamationmark", title: title,
+                                 detail: detail, color: red ? .red : .orange, action: .showTimeline,
+                                 help: "Open the timeline to see the disk and what DevPulse did"))
+        }
+        return out
+    }
+}
+
+// MARK: Memory map bar
+
+struct MemoryMapBar: View {
+    let shares: [MemoryShare]
+    let totalMB: Int
+    let swapMB: Int
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            // Swap shows past the RAM wall, at most half the width of RAM.
+            let swapShown = min(Double(swapMB), Double(totalMB) * 0.5)
+            let unit = w / CGFloat(Double(totalMB) + (swapMB > 0 ? swapShown + Double(totalMB) * 0.02 : 0))
+            let ramW = unit * CGFloat(totalMB)
+            let usedW = CGFloat(shares.reduce(0) { $0 + $1.mb }) * unit
+            HStack(spacing: 0) {
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).fill(MapPalette.free)
+                    HStack(spacing: 1) {
+                        ForEach(shares) { s in
+                            Rectangle()
+                                .fill(s.kind.color)
+                                .frame(width: max(2, CGFloat(s.mb) * unit - 1))
+                                .help("\(s.kind.label): \(formatMB(s.mb))")
+                        }
+                    }
+                    .frame(width: min(usedW, ramW), alignment: .leading)
+                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                }
+                .frame(width: ramW)
+                if swapMB > 0 {
+                    // The RAM wall
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.7))
+                        .frame(width: 2, height: geo.size.height + 6)
+                        .padding(.horizontal, max(1, unit * CGFloat(totalMB) * 0.01 - 1))
+                    Hatch(color: MapPalette.swap)
+                        .frame(width: max(4, unit * CGFloat(swapShown)))
+                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                        .help("Swap: \(formatMB(swapMB)) of memory moved to disk")
+                }
+            }
+            .frame(height: geo.size.height)
+        }
+        .accessibilityElement()
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        let parts = shares.map { "\($0.kind.label) \(formatMB($0.mb))" }
+        return "Memory map: " + parts.joined(separator: ", ") + (swapMB > 0 ? ", swap \(formatMB(swapMB))" : "")
+    }
+}
+
+/// Diagonal stripes: memory that spilled to disk.
+struct Hatch: View {
+    let color: Color
+
+    var body: some View {
+        Canvas { ctx, size in
+            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(color.opacity(0.22)))
+            var p = Path()
+            var x: CGFloat = -size.height
+            while x < size.width {
+                p.move(to: CGPoint(x: x, y: size.height))
+                p.addLine(to: CGPoint(x: x + size.height, y: 0))
+                x += 5
+            }
+            ctx.stroke(p, with: .color(color), lineWidth: 1.6)
+        }
+    }
+}
+
+struct MapLegend: View {
+    let shares: [MemoryShare]
+    let swapMB: Int
+
+    private let columns = [GridItem(.flexible(), spacing: 8, alignment: .leading),
+                           GridItem(.flexible(), spacing: 8, alignment: .leading)]
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 4) {
+            ForEach(shares.filter { $0.mb >= 300 }) { s in
+                item(s.kind.label, formatMB(s.mb)) {
+                    RoundedRectangle(cornerRadius: 2).fill(s.kind.color).frame(width: 8, height: 8)
+                }
+            }
+            if swapMB >= 100 {
+                item("Swap", formatMB(swapMB)) {
+                    Hatch(color: MapPalette.swap).frame(width: 8, height: 8)
+                        .clipShape(RoundedRectangle(cornerRadius: 2))
+                }
+            }
+        }
+    }
+
+    private func item<Swatch: View>(_ label: String, _ value: String, @ViewBuilder swatch: () -> Swatch) -> some View {
+        HStack(spacing: 5) {
+            swatch()
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: 4)
+            Text(value).font(.system(size: 11, weight: .medium).monospacedDigit()).foregroundStyle(.primary)
+        }
+    }
+}
+
+// MARK: Alerts
+
+struct HeroAlert: Identifiable {
+    let id: String
+    let symbol: String
+    let title: String
+    let detail: String
+    let color: Color
+    let action: AppAction
+    let help: String
+}
+
+struct AlertRow: View {
+    let alert: HeroAlert
+    var onAction: (AppAction) -> Void
+
+    var body: some View {
+        Button { onAction(alert.action) } label: {
+            HStack(alignment: .top, spacing: 9) {
+                Image(systemName: alert.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(alert.color)
+                    .frame(width: 18)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(alert.title).font(.system(size: 12, weight: .semibold))
+                    Text(alert.detail).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 3)
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(alert.color.opacity(0.13)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(alert.help)
+    }
+}
+
+// MARK: Vitals
+
+struct VitalsGrid: View {
+    @ObservedObject var state: AppState
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .leading), count: 3)
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+            ForEach(items, id: \.label) { v in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(v.label)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    Text(v.value)
+                        .font(.system(size: 13, weight: .medium).monospacedDigit())
+                        .foregroundStyle(v.color ?? .primary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 12)
+    }
+
+    private struct Vital { let label: String; let value: String; var color: Color? = nil }
+
+    private var items: [Vital] {
+        var out: [Vital] = []
+        let s = state.stats
+        out.append(Vital(label: "Free", value: String(format: "%.1f GB", s.freeGB)))
+        out.append(Vital(label: "Compressed", value: String(format: "%.1f GB", s.compressedGB)))
+        let trend = state.swapTrend == .rising ? " ↑" : state.swapTrend == .falling ? " ↓" : ""
+        out.append(Vital(label: "Swap", value: String(format: "%.1f GB", s.swapUsedGB) + trend,
+                         color: s.swapUsedGB >= 30 ? .red : s.swapUsedGB >= 10 ? .orange : nil))
+        if let disk = state.diskFreeMB {
+            out.append(Vital(label: "Disk free", value: formatMB(disk),
+                             color: state.diskLevel == .critical ? .red : state.diskLevel == .low ? .orange : nil))
+        }
+        if let gpu = state.gpuMemory {
+            out.append(Vital(label: "GPU in use", value: gpu.allocatedFormatted))
+        }
+        if let b = state.battery {
+            if !b.onAC {
+                let time = b.timeToEmptyMinutes.map { $0 > 0 ? " · \($0 / 60)h\(String(format: "%02d", $0 % 60))" : "" } ?? ""
+                out.append(Vital(label: b.lowPowerMode ? "Battery, low power" : "Battery", value: "\(b.percent)%" + time,
+                                 color: b.percent <= 10 ? .red : b.percent <= 20 ? .orange : nil))
+            } else if b.isCharging {
+                out.append(Vital(label: "Battery, charging", value: "\(b.percent)%"))
+            }
+        }
+        if let ssd = state.ssdHealth, ssd.available, !ssd.dataWrittenFormatted.hasPrefix("0 ") {
+            out.append(Vital(label: "SSD written", value: ssd.dataWrittenFormatted))
+        }
+        return out
+    }
+}
+
+// MARK: AI capacity
+
+struct AICapacityCard: View {
+    @ObservedObject var state: AppState
+    var onAction: (AppAction) -> Void
+
+    var body: some View {
+        Surface {
+            VStack(alignment: .leading, spacing: 9) {
+                if let gpu = state.gpuMemory, gpu.recommendedMaxMB > 0 {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("\(formatMB(availableMB(gpu))) free for AI")
+                            .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                        Spacer()
+                        Text("of \(formatMB(gpu.recommendedMaxMB)) GPU limit")
+                            .font(.system(size: 10.5).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    CapacityBar(used: gpu.recommendedMaxMB - availableMB(gpu), limit: gpu.recommendedMaxMB)
+                        .frame(height: 6)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    line(symbol: "terminal", color: MapPalette.agents, text: agentsText)
+                    if let models = modelsText {
+                        line(symbol: "cube", color: MapPalette.models, text: models)
+                    }
+                    if let fit = fitText {
+                        line(symbol: "checkmark.seal", color: .green, text: fit)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 10)
+    }
+
+    /// Room for a new model: the smallest of the GPU room and the free RAM.
+    /// On Apple silicon the GPU uses the same RAM, so the GPU limit alone
+    /// says too much when apps and agents already hold the memory.
+    private func availableMB(_ gpu: GPUMemoryInfo) -> Int {
+        let freeRAM = Int(state.stats.freeGB * 1024)
+        return min(state.aiMemoryBudget?.availableForAIMB ?? gpu.availableForAIMB, gpu.availableForAIMB, freeRAM)
+    }
+
+    private func line(symbol: String, color: Color, text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(color)
+                .frame(width: 16)
+            Text(text)
+                .font(.system(size: 11.5))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var agentsText: String {
+        let n = state.agentJobs.sessionCount
+        let busy = state.agentJobs.sessions.count
+        let paused = state.agentJobs.allJobs.filter(\.isStopped).count
+        if n == 0 { return "No agent sessions run now" }
+        var t = "\(n) agent session\(n == 1 ? "" : "s")"
+        if busy > 0 {
+            let mb = state.agentJobs.allJobs.filter { !$0.isStopped }.reduce(0) { $0 + $1.rssMB }
+            t += ", \(busy) with heavy jobs (\(formatMB(mb)))"
+        } else {
+            t += ", none busy"
+        }
+        if paused > 0 { t += ", \(paused) paused" }
+        return t
+    }
+
+    private var modelsText: String? {
+        guard let o = state.ollamaStatus, o.isRunning else { return nil }
+        let n = o.loadedModels.count
+        if n == 0 { return "Ollama runs, no model loaded" }
+        return "Ollama: \(n) model\(n == 1 ? "" : "s") loaded, \(o.totalVRAMFormatted)"
+    }
+
+    private var fitText: String? {
+        let fits = state.modelResults.filter {
+            if case .runsGreat = $0.feasibility { return true }
+            if case .runsOk = $0.feasibility { return true }
+            return false
+        }
+        guard let best = fits.max(by: { $0.bestQuant.ramRequiredMB < $1.bestQuant.ramRequiredMB }) else {
+            return state.modelResults.isEmpty ? nil : "No model in the list fits now"
+        }
+        return "Largest model that fits now: \(best.model.name) (\(formatMB(best.bestQuant.ramRequiredMB)))"
+    }
+}
+
+struct CapacityBar: View {
+    let used: Int
+    let limit: Int
+
+    var body: some View {
+        GeometryReader { geo in
+            let f = limit > 0 ? min(1, CGFloat(used) / CGFloat(limit)) : 0
+            ZStack(alignment: .leading) {
+                Capsule().fill(MapPalette.free)
+                Capsule().fill(MapPalette.models.opacity(0.85)).frame(width: max(3, geo.size.width * f))
+            }
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Memory taken for AI work: \(formatMB(used)) of \(formatMB(limit))")
+    }
+}

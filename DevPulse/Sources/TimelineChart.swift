@@ -219,8 +219,8 @@ struct TimelineChartView: View {
             legendItem("Swap", TimelineColors.swap)
             if !data.marks.isEmpty {
                 HStack(spacing: 3) {
-                    Rectangle().fill(TimelineColors.mark.opacity(0.6)).frame(width: 1, height: 9)
-                    Text("Event").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Rectangle().fill(TimelineColors.mark.opacity(0.8)).frame(width: 1.2, height: compact ? 5 : 9)
+                    Text(compact ? "\(data.marks.count) events" : "Event").font(.system(size: 10)).foregroundStyle(.secondary)
                 }
             }
         }
@@ -233,27 +233,53 @@ struct TimelineChartView: View {
         }
     }
 
+    /// The top of the GB axis: the RAM size, or higher when used or swap went past it.
+    private var memoryTop: Double {
+        let peak = data.points.map { max($0.usedGB, $0.swapGB) }.max() ?? 0
+        return max(data.totalRAMGB, peak) * 1.08
+    }
+
     private var memoryChart: some View {
         Chart {
             ForEach(data.points) { p in
+                AreaMark(x: .value("Time", p.at), y: .value("GB", p.usedGB), series: .value("Series", "Used"))
+                    .foregroundStyle(LinearGradient(colors: [TimelineColors.used.opacity(0.28), TimelineColors.used.opacity(0.04)],
+                                                    startPoint: .top, endPoint: .bottom))
                 LineMark(x: .value("Time", p.at), y: .value("GB", p.usedGB), series: .value("Series", "Used"))
                     .foregroundStyle(TimelineColors.used)
                     .lineStyle(StrokeStyle(lineWidth: compact ? 1.5 : 2))
-                LineMark(x: .value("Time", p.at), y: .value("GB", p.swapGB), series: .value("Series", "Swap"))
-                    .foregroundStyle(TimelineColors.swap)
-                    .lineStyle(StrokeStyle(lineWidth: compact ? 1.5 : 2))
+                if p.swapGB > 0.05 {
+                    LineMark(x: .value("Time", p.at), y: .value("GB", p.swapGB), series: .value("Series", "Swap"))
+                        .foregroundStyle(TimelineColors.swap)
+                        .lineStyle(StrokeStyle(lineWidth: compact ? 1.5 : 2))
+                }
+            }
+            if data.totalRAMGB > 0 {
+                RuleMark(y: .value("RAM", data.totalRAMGB))
+                    .foregroundStyle(Color.primary.opacity(0.35))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .annotation(position: .bottom, alignment: .leading, spacing: 1) {
+                        Text("RAM \(Int(data.totalRAMGB.rounded())) GB")
+                            .font(.system(size: 9))
+                            .foregroundStyle(.secondary)
+                    }
             }
             ForEach(data.marks) { m in
-                RuleMark(x: .value("Time", m.at))
-                    .foregroundStyle(TimelineColors.mark.opacity(0.55))
-                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                    .annotation(position: .top, spacing: 0) {
-                        if !compact {
+                if compact {
+                    // A short tick on the time axis: many events stay readable.
+                    RuleMark(x: .value("Time", m.at), yStart: .value("GB", 0), yEnd: .value("GB", memoryTop * 0.1))
+                        .foregroundStyle(TimelineColors.mark.opacity(0.8))
+                        .lineStyle(StrokeStyle(lineWidth: 1.2))
+                } else {
+                    RuleMark(x: .value("Time", m.at))
+                        .foregroundStyle(TimelineColors.mark.opacity(0.55))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        .annotation(position: .top, spacing: 0) {
                             Image(systemName: m.kind.symbol)
                                 .font(.system(size: 9))
                                 .foregroundStyle(.secondary)
                         }
-                    }
+                }
             }
             if let s = selected {
                 RuleMark(x: .value("Time", s))
@@ -262,6 +288,7 @@ struct TimelineChartView: View {
             }
         }
         .chartXScale(domain: data.start...data.end)
+        .chartYScale(domain: 0...memoryTop)
         .chartYAxis {
             AxisMarks(position: .leading, values: .automatic(desiredCount: compact ? 2 : 4)) { v in
                 AxisGridLine().foregroundStyle(Color.secondary.opacity(0.15))

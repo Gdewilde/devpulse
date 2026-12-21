@@ -61,6 +61,7 @@ enum CLI {
         case "worktrees":         return runWorktrees(flags: flags, json: json)
         case "churn":             return runChurn(flags: flags, json: json)
         case "timeline":          return runTimeline(flags: flags, json: json)
+        case "render-popover":    return runRenderPopover(flags: flags)
         case "doctor":            return runDoctor(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
