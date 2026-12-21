@@ -680,10 +680,12 @@ struct DockerStats {
     let containerCount: Int      // Number of running containers
     let isRunning: Bool          // Whether Docker Desktop is running
     let isIdle: Bool             // Running but no containers
-    /// False when `docker stats` gave no answer (Docker Desktop hangs, or
-    /// the call is paused after a hang). Then the container numbers are
-    /// unknown: not idle, and no waste.
+    /// False when `docker stats` gave no numbers. Then the container
+    /// numbers are unknown: not idle, and no waste.
     var statsKnown: Bool = true
+    /// True when `docker stats` did not answer in 5 s, or calls are paused
+    /// after such a hang. (A missing docker CLI is not this.)
+    var notAnswering: Bool = false
 
     var wasteMB: Int { statsKnown ? max(vmMemoryMB - containerMemoryMB, 0) : 0 }
 
@@ -752,8 +754,10 @@ func getDockerStats() -> DockerStats? {
     // and after a hang no new call for 5 minutes.
     let dockerPipe = Pipe()
     let dockerProc = Process()
-    dockerProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    dockerProc.arguments = ["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}"]
+    // A GUI app gets PATH=/usr/bin:/bin:/usr/sbin:/sbin, without docker.
+    var notAnswering = DockerStatsGate.isPaused
+    dockerProc.executableURL = URL(fileURLWithPath: dockerCLIPath() ?? "/usr/bin/false")
+    dockerProc.arguments = ["stats", "--no-stream", "--format", "{{.MemUsage}}"]
     dockerProc.standardOutput = dockerPipe
     dockerProc.standardError = FileHandle.nullDevice
 
@@ -763,6 +767,7 @@ func getDockerStats() -> DockerStats? {
         killAfter(dockerProc, seconds: 5) { DockerStatsGate.hung() }
         let dockerData = dockerPipe.fileHandleForReading.readDataToEndOfFile()
         dockerProc.waitUntilExit()
+        if dockerProc.terminationReason == .uncaughtSignal { notAnswering = true }
 
         if dockerProc.terminationStatus == 0,
            let dockerOutput = String(data: dockerData, encoding: .utf8) {
@@ -788,7 +793,8 @@ func getDockerStats() -> DockerStats? {
         containerCount: containerCount,
         isRunning: true,
         isIdle: statsKnown && containerCount == 0,
-        statsKnown: statsKnown
+        statsKnown: statsKnown,
+        notAnswering: notAnswering && !statsKnown
     )
 }
 
@@ -1159,6 +1165,15 @@ func getZombieProcesses() -> [ZombieGroup] {
 }
 
 /// Stops `docker stats` calls for a while after one hangs.
+/// The docker CLI: PATH first, then the places Docker Desktop installs it.
+func dockerCLIPath() -> String? {
+    let fm = FileManager.default
+    var dirs = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+    dirs += ["/usr/local/bin", "/opt/homebrew/bin", NSHomeDirectory() + "/.docker/bin",
+             "/Applications/Docker.app/Contents/Resources/bin"]
+    return dirs.map { $0 + "/docker" }.first { fm.isExecutableFile(atPath: $0) }
+}
+
 enum DockerStatsGate {
     private static let lock = NSLock()
     private static var pauseUntil = Date.distantPast

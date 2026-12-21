@@ -555,7 +555,12 @@ final class MemoryGuardrail {
             guard let self = self else { return }
             // Never a password dialog here: nobody asked for this action now.
             let ok = DaemonRestartHelper.restartWithoutPassword(name)
-            if ok { OffenderLog.shared.record(name: name, kind: "restarted", mb: memoryMB) }
+            if ok {
+                OffenderLog.shared.record(name: name, kind: "restarted", mb: memoryMB)
+            } else {
+                // No cooldown after a failure: the next critical check prompts.
+                StandingRules.shared.releaseRun(key: key)
+            }
             let msg = ok ? "Restarted \(name) (was \(self.format(mb: memoryMB))) by your rule"
                          : "Your rule could not restart \(name)"
             self.log("RULE result — \(msg)")

@@ -132,8 +132,9 @@ extension CLI {
 
     private static func dockerAnswers() -> Bool {
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        p.arguments = ["docker", "version", "--format", "{{.Server.Version}}"]
+        guard let docker = dockerCLIPath() else { return true }  // no CLI: nothing to ask
+        p.executableURL = URL(fileURLWithPath: docker)
+        p.arguments = ["version", "--format", "{{.Server.Version}}"]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return false }

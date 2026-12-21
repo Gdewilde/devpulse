@@ -20,8 +20,10 @@ import Foundation
 //     or the same as the one in the main checkout (.env, a local database)
 //   - no activity for 2 days (branch merged, or deleted on the remote) or
 //     for 14 days (other branches)
-// The remove itself is `git worktree remove` without --force, so git
-// refuses again when it finds changed files.
+// The remove itself is `git worktree remove` without --force. Do not count
+// on git to refuse: with status.showUntrackedFiles=no it deletes untracked
+// files, and it never sees changes behind skip-worktree. So DevPulse checks
+// all of these itself, and again just before each removal.
 
 struct WorktreeFacts: Equatable {
     var isMain = false
@@ -30,6 +32,11 @@ struct WorktreeFacts: Equatable {
     var managedBy: String?
     var inUse = false
     var dirty = false
+    /// Tracked files marked skip-worktree or assume-unchanged: git status
+    /// does not show their local changes.
+    var hiddenChanges = false
+    /// Another registered worktree (or nested repo) is inside this folder.
+    var containsWorktree = false
     var detachedUnreachable = false
     /// An ignored file that is not rebuildable and is missing from the main
     /// checkout or differs there (a .env, a local database, notes).
@@ -61,6 +68,7 @@ enum WorktreeRules {
         if f.prunable { return .prune }
         if let m = f.managedBy { return .keep("managed by \(m)") }
         if f.inUse { return .keep("a process works in it") }
+        if f.containsWorktree { return .keep("another worktree is inside it") }
         let idle = now.timeIntervalSince(f.lastActivity) / 86400
         let finished = f.merged || f.upstreamGone
         let needed = finished ? finishedIdleDays : idleDays
@@ -74,6 +82,7 @@ enum WorktreeRules {
     static func verdict(_ f: WorktreeFacts, now: Date) -> WorktreeVerdict {
         if let v = verdictBeforeStatus(f, now: now) { return v }
         if f.dirty { return .keep("has uncommitted changes") }
+        if f.hiddenChanges { return .keep("has files marked skip-worktree or assume-unchanged") }
         if f.detachedUnreachable { return .keep("detached HEAD with commits in no branch") }
         if let path = f.ignoredDiffers { return .keep("has ignored files that are not in the main checkout (\(path))") }
         let days = Int(now.timeIntervalSince(f.lastActivity) / 86400)
@@ -195,13 +204,14 @@ enum WorktreeScanner {
         for repo in mainRepos(in: root) {
             let entries = WorktreeRules.parsePorcelain(git(["worktree", "list", "--porcelain"], in: repo).out)
             guard entries.count > 1 else { continue }
+            let allPaths = entries.map(\.path)
             let defaultRef = defaultBranchRef(repo)
             let gone = goneBranches(repo)
 
             DispatchQueue.concurrentPerform(iterations: entries.count) { i in
                 let e = entries[i]
                 let v = verdict(for: e, isMain: i == 0, repo: repo, defaultRef: defaultRef,
-                                gone: gone, cwds: cwds, now: now)
+                                gone: gone, cwds: cwds, otherWorktrees: allPaths, now: now)
                 lock.lock()
                 items.append(.init(repo: repo, path: e.path, branch: e.branch, verdict: v, sizeMB: nil))
                 lock.unlock()
@@ -224,7 +234,7 @@ enum WorktreeScanner {
     /// The verdict for one worktree. `cwds` nil means the process list is
     /// unknown: then every worktree counts as in use.
     static func verdict(for e: WorktreeEntry, isMain: Bool, repo: String, defaultRef: String?,
-                        gone: Set<String>, cwds: [String]?, now: Date) -> WorktreeVerdict {
+                        gone: Set<String>, cwds: [String]?, otherWorktrees: [String] = [], now: Date) -> WorktreeVerdict {
         var f = WorktreeFacts()
         f.isMain = isMain || e.bare
         f.locked = e.locked
@@ -232,6 +242,7 @@ enum WorktreeScanner {
         f.managedBy = WorktreeRules.manager(of: e.path)
         let realPath = URL(fileURLWithPath: e.path).resolvingSymlinksInPath().path
         f.inUse = cwds.map { list in list.contains { WorktreeRules.isInside($0, e.path) || WorktreeRules.isInside($0, realPath) } } ?? true
+        f.containsWorktree = otherWorktrees.contains { $0 != e.path && WorktreeRules.isInside($0, e.path) }
         if let b = e.branch { f.upstreamGone = gone.contains(b) }
         if let d = defaultRef, !e.head.isEmpty {
             f.merged = git(["merge-base", "--is-ancestor", e.head, d], in: repo).status == 0
@@ -241,8 +252,17 @@ enum WorktreeScanner {
 
         // The slow checks, only for worktrees that may go.
         // A git status that fails or times out counts as dirty: keep it.
-        let st = git(["--no-optional-locks", "status", "--porcelain"], in: e.path)
+        // Explicit flags: the user's config can hide untracked files.
+        let st = git(["--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], in: e.path)
         f.dirty = st.status != 0 || !st.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if !f.dirty {
+            // `git ls-files -v`: lowercase = assume-unchanged, S = skip-worktree.
+            let ls = git(["ls-files", "-v"], in: e.path)
+            f.hiddenChanges = ls.status != 0 || ls.out.split(separator: "\n").contains { line in
+                guard let c = line.first else { return false }
+                return c.isLowercase || c == "S"
+            }
+        }
         if e.detached || e.branch == nil {
             let refs = git(["branch", "-a", "--contains", e.head], in: repo).out
             f.detachedUnreachable = refs.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -290,37 +310,94 @@ enum WorktreeScanner {
         })
     }
 
-    /// Ignored folders and files that tools make again: removing them loses nothing.
-    static let rebuildable: Set<String> = [
-        "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", "dist", "build", "out", "target",
+    /// Names of whole ignored folders that tools make again: removing them
+    /// loses nothing. Only for a folder entry, by its own name: a file is
+    /// never skipped because of the name of a folder above it.
+    static let rebuildableFolders: Set<String> = [
+        "node_modules", ".next", ".nuxt", ".svelte-kit", ".turbo", "dist", "build", "target",
         ".venv", "venv", "__pycache__", ".cache", "coverage", ".pnpm-store", ".parcel-cache", ".expo",
-        "DerivedData", ".gradle", "Pods", ".pytest_cache", ".mypy_cache", ".ruff_cache", "tmp", ".tmp",
-        ".DS_Store", ".eslintcache", ".yarn", ".esbuild", ".temp", ".angular", ".docusaurus",
-        "storybook-static",
+        "DerivedData", ".gradle", "Pods", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+        ".esbuild", ".angular", ".docusaurus", "storybook-static", ".yarn", "test-results",
+        "playwright-report",
+    ]
+    /// Exact relative paths that are rebuildable (Yarn's own state).
+    static let rebuildablePaths: Set<String> = [
+        ".yarn/cache", ".yarn/install-state.gz", ".yarn/unplugged", ".yarn/build-state.yml",
     ]
 
-    static func isRebuildable(_ rel: String) -> Bool {
-        let comps = rel.split(separator: "/").map(String.init)
-        if comps.contains(where: { rebuildable.contains($0) }) { return true }
-        let name = comps.last ?? ""
-        return name.hasSuffix(".log") || name.hasSuffix(".tsbuildinfo") || name.hasSuffix(".pyc")
+    /// `entry` as git ls-files --directory prints it: a folder ends in "/".
+    static func isRebuildable(_ entry: String) -> Bool {
+        let isFolder = entry.hasSuffix("/")
+        let rel = isFolder ? String(entry.dropLast()) : entry
+        if rebuildablePaths.contains(rel) { return true }
+        let name = (rel as NSString).lastPathComponent
+        if isFolder { return rebuildableFolders.contains(name) }
+        return name == ".DS_Store" || name == ".eslintcache" || name == "next-env.d.ts" || name.hasSuffix(".log")
+            || name.hasSuffix(".tsbuildinfo") || name.hasSuffix(".pyc")
     }
 
     /// The first ignored file or folder in `worktree` that is not
     /// rebuildable and is missing from `main` or has other content there.
-    /// Nil when there is none. "(unknown)" when git cannot list them.
-    static func ignoredFileThatDiffers(worktree: String, main: String) -> String? {
+    /// Nil when there is none. Reads at most `budgetBytes`: past that the
+    /// entry counts as different (keep).
+    static func ignoredFileThatDiffers(worktree: String, main: String, budgetBytes: Int = 256 << 20) -> String? {
         // --directory: a folder that is ignored as a whole is one entry.
         let r = git(["ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z"], in: worktree)
         guard r.status == 0 else { return "(cannot list ignored files)" }
-        let fm = FileManager.default
+        var budget = budgetBytes
         for raw in r.out.split(separator: "\0") {
-            var rel = String(raw)
-            if rel.hasSuffix("/") { rel.removeLast() }
-            if rel.isEmpty || isRebuildable(rel) { continue }
-            if !fm.contentsEqual(atPath: worktree + "/" + rel, andPath: main + "/" + rel) { return rel }
+            let entry = String(raw)
+            if entry.isEmpty || isRebuildable(entry) { continue }
+            let rel = entry.hasSuffix("/") ? String(entry.dropLast()) : entry
+            // A symlink: git deletes the link, never what it points to.
+            var st = stat()
+            if lstat(worktree + "/" + rel, &st) == 0, st.st_mode & S_IFMT == S_IFLNK { continue }
+            if !sameTree(worktree + "/" + rel, main + "/" + rel, budget: &budget) { return rel }
         }
         return nil
+    }
+
+    /// True when `a` and `b` have the same type and content, folders
+    /// compared in full. Uses lstat: symlinks compare by target. Sockets,
+    /// FIFOs and devices count as different (FileManager.contentsEqual
+    /// throws an exception on them that Swift cannot catch).
+    static func sameTree(_ a: String, _ b: String, budget: inout Int) -> Bool {
+        var sa = stat(), sb = stat()
+        guard lstat(a, &sa) == 0, lstat(b, &sb) == 0 else { return false }
+        let ta = sa.st_mode & S_IFMT, tb = sb.st_mode & S_IFMT
+        guard ta == tb else { return false }
+        let fm = FileManager.default
+        switch ta {
+        case S_IFLNK:
+            return (try? fm.destinationOfSymbolicLink(atPath: a)) == (try? fm.destinationOfSymbolicLink(atPath: b))
+        case S_IFREG:
+            guard sa.st_size == sb.st_size else { return false }
+            budget -= Int(sa.st_size) * 2
+            guard budget >= 0 else { return false }
+            return filesEqual(a, b)
+        case S_IFDIR:
+            guard let la = try? fm.contentsOfDirectory(atPath: a).filter({ $0 != ".DS_Store" }).sorted(),
+                  let lb = try? fm.contentsOfDirectory(atPath: b).filter({ $0 != ".DS_Store" }).sorted(),
+                  la == lb else { return false }
+            for name in la {
+                budget -= 4096
+                guard budget >= 0, sameTree(a + "/" + name, b + "/" + name, budget: &budget) else { return false }
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func filesEqual(_ a: String, _ b: String) -> Bool {
+        guard let ha = FileHandle(forReadingAtPath: a), let hb = FileHandle(forReadingAtPath: b) else { return false }
+        defer { try? ha.close(); try? hb.close() }
+        while true {
+            let da = (try? ha.read(upToCount: 1 << 20)) ?? nil
+            let db = (try? hb.read(upToCount: 1 << 20)) ?? nil
+            if da != db { return false }
+            if da == nil || da!.isEmpty { return true }
+        }
     }
 
     /// The working folder of every process of this user. Nil when lsof
@@ -380,7 +457,7 @@ enum WorktreeCleaner {
                     continue
                 }
                 let now = WorktreeScanner.verdict(for: entries[i], isMain: i == 0, repo: repo, defaultRef: defaultRef,
-                                                  gone: gone, cwds: cwds, now: Date())
+                                                  gone: gone, cwds: cwds, otherWorktrees: entries.map(\.path), now: Date())
                 guard now.isRemovable else {
                     if case .keep(let why) = now { result.failed.append((item.path, why)) }
                     progress?("kept \(item.path): changed since the scan")
