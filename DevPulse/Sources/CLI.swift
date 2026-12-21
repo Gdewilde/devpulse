@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "offenders", "rules", "worktrees",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -58,6 +58,7 @@ enum CLI {
         case "disk":              return runDisk(flags: flags, json: json)
         case "offenders":         return runOffenders(flags: flags, json: json)
         case "rules":             return runRules(flags: flags, json: json)
+        case "worktrees":         return runWorktrees(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -814,6 +815,10 @@ enum CLI {
                                        add --node-modules for ones idle 30+ days
           offenders [--days N]         processes that keep causing memory or
                                        disk trouble, with the usual fix
+          worktrees [--clean] [--all]  git worktrees under ~/Apps that are merged
+                    [--thin-snapshots] or idle and fully committed; --clean
+                                       removes them (branches stay);
+                                       --thin-snapshots frees the space now
           rules [--remove NAME]        actions DevPulse does without asking,
                                        because you chose "Always" in a prompt
           version                      print version
