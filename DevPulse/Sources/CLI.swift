@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "offenders", "rules", "worktrees", "churn", "timeline", "doctor",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "offenders", "rules", "worktrees", "churn", "timeline", "doctor",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -58,6 +58,9 @@ enum CLI {
         case "disk":              return runDisk(flags: flags, json: json)
         case "prune":             return runPrune(flags: flags, json: json)
         case "size":              return runSize(flags: flags, json: json)
+        case "quarantine":        return runQuarantine(flags: flags, json: json)
+        case "undo":              return runUndo(flags: flags, json: json)
+        case "agent-files":       return runAgentFiles(flags: flags, json: json)
         case "offenders":         return runOffenders(flags: flags, json: json)
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
@@ -825,6 +828,16 @@ enum CLI {
                                        working; --clean runs them and measures
           size <path>…                 what a folder uses, and what deleting it
                                        frees at least (APFS clones counted once)
+          quarantine <path>…           move to ~/.devpulse-quarantine (a rename,
+                                       no copy); deleted after 7 days.
+                     [--list] [--purge [--days N]]
+          undo [id]                    move a quarantine entry back (default:
+                                       the newest)
+          agent-files [--clean] [--old-sessions] [--days N]
+                                       Claude Code temp files, old Codex and
+                                       Grok session logs, large tool databases;
+                                       --clean moves the safe ones to the
+                                       quarantine
           doctor                       one list: memory, swap room, disk and time
                                        to full, fseventsd, file changes, Docker,
                                        repeat offenders. Exits 1 when to act

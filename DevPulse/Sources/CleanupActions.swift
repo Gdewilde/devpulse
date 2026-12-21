@@ -460,6 +460,27 @@ func scanDevArtifacts() -> DevArtifactScan {
     )
 }
 
+/// The confirm for the popover clean: what goes, and how big.
+func devArtifactCleanText(_ artifacts: [DevArtifact]) -> (title: String, message: String) {
+    let mb = artifacts.reduce(0) { $0 + $1.sizeMB }
+    let lines = artifacts.sorted { $0.sizeMB > $1.sizeMB }.prefix(8).map {
+        "• \(formatMB($0.sizeMB))  \(($0.path as NSString).abbreviatingWithTildeInPath)"
+    }
+    let more = artifacts.count > 8 ? "\n• and \(artifacts.count - 8) more" : ""
+    let title = artifacts.count == 1 ? "Delete \(artifacts[0].category) (\(formatMB(mb)))?"
+                                     : "Delete \(artifacts.count) folders (\(formatMB(mb)))?"
+    return (title, lines.joined(separator: "\n") + more
+            + "\n\nThis deletes them for real. A tool fills a cache again, and node_modules needs an install. A folder that a running process works in is kept.")
+}
+
+/// Artifacts that a running process does not work in.
+func devArtifactsNotInUse(_ artifacts: [DevArtifact], workingFolders: [String]) -> [DevArtifact] {
+    artifacts.filter { a in
+        let project = (a.path as NSString).deletingLastPathComponent
+        return !workingFolders.contains { $0 == a.path || $0.hasPrefix(a.path + "/") || $0 == project }
+    }
+}
+
 func cleanDevArtifacts(_ artifacts: [DevArtifact]) -> CleanupResult {
     let fm = FileManager.default
     var freedMB = 0
@@ -475,6 +496,7 @@ func cleanDevArtifacts(_ artifacts: [DevArtifact]) -> CleanupResult {
         }
     }
 
+    appendGuardrailLog("Popover clean — \(cleaned) of \(artifacts.count) dev artifact folders, \(formatMB(freedMB)) freed: \(artifacts.prefix(5).map(\.path).joined(separator: ", "))")
     return CleanupResult(
         action: "Dev Artifacts",
         freedMB: freedMB,
