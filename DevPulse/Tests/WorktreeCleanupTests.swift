@@ -290,4 +290,17 @@ final class WorktreeCleanupTests: XCTestCase {
         f.prunable = false
         XCTAssertEqual(WorktreeRules.verdict(f, now: now), .keep("folder not found, and its parent folder neither (an offline disk?)"))
     }
+
+    func testSymlinkedWorktreePathIsKept() {
+        var f = WorktreeFacts()
+        f.isSymlink = true
+        XCTAssertEqual(WorktreeRules.verdict(f, now: now), .keep("the worktree path is a symlink"))
+    }
+
+    /// git exits at once, before it reads stdin: no SIGPIPE, no crash.
+    func testLargeStdinToAGitThatExitsEarly() {
+        let input = (0..<5000).map { _ in String(repeating: "a", count: 40) }.joined(separator: "\n")
+        let r = WorktreeScanner.git(["rev-list", "--stdin"], in: "/nonexistent-devpulse-test", input: input)
+        XCTAssertNotEqual(r.status, 0)
+    }
 }

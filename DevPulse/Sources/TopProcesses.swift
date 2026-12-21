@@ -829,14 +829,32 @@ func restartDockerVM(completion: @escaping (Bool, String) -> Void) {
 /// The user's Docker Desktop processes (the app, its backend, the VM).
 /// com.docker.vmnetd runs as root and stays.
 func dockerDesktopPIDs() -> [pid_t] {
+    // pgrep -f matches the whole command line (a `tail -f` on a file in the
+    // bundle too): keep only processes whose executable is in the bundle.
     runTool("/usr/bin/pgrep", ["-u", "\(getuid())", "-f", "/Applications/Docker.app/"])
         .split(separator: "\n").compactMap { pid_t($0.trimmingCharacters(in: .whitespaces)) }
+        .filter { pid in
+            var buf = [CChar](repeating: 0, count: 4096)
+            guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
+            return String(cString: buf).hasPrefix("/Applications/Docker.app/Contents/")
+        }
 }
+
+private let dockerRestartLock = NSLock()
+private var dockerRestartRunning = false
 
 /// Quit Docker Desktop and start it again. A hung Docker Desktop does not
 /// answer the quit request: after 60 s its processes get SIGTERM, then
 /// SIGKILL. Running containers stop. Blocks for up to 4 minutes.
 func restartDockerDesktop() -> (ok: Bool, message: String) {
+    // One restart at a time: a second click would quit the Docker that the
+    // first one starts.
+    dockerRestartLock.lock()
+    if dockerRestartRunning { dockerRestartLock.unlock(); return (false, "A Docker Desktop restart already runs.") }
+    dockerRestartRunning = true
+    dockerRestartLock.unlock()
+    defer { dockerRestartLock.lock(); dockerRestartRunning = false; dockerRestartLock.unlock() }
+
     let quit = Process()
     quit.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
     quit.arguments = ["-e", "tell application \"Docker\" to quit"]
@@ -874,7 +892,12 @@ func restartDockerDesktop() -> (ok: Bool, message: String) {
     open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
     open.arguments = ["-a", "Docker"]
     guard (try? open.run()) != nil else { return (false, "\(how), but it did not start again.") }
+    killAfter(open, seconds: 30)
     open.waitUntilExit()
+    guard open.terminationStatus == 0 else {
+        appendGuardrailLog("Docker restart — \(how), but open -a Docker failed")
+        return (false, "\(how), but it did not start again. Start it from Applications.")
+    }
 
     // Wait for the engine to answer (2 minutes at most).
     var answers = false
