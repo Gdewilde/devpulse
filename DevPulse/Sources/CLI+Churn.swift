@@ -28,6 +28,9 @@ extension CLI {
                     ["hour": iso.string(from: g.hour.start), "growthMB": g.growthMB, "fseventsdMB": g.hour.fseventsdMB ?? 0,
                      "top": ChurnRules.top([g.hour], limit: 5).map { t -> [String: Any] in ["group": t.group, "changes": t.count] }]
                 },
+                "folderSizes": ChurnWatch.loadSizes().mapValues { list in
+                    list.map { ["time": iso.string(from: $0.time), "mb": $0.mb] as [String: Any] }
+                },
                 "fseventsdMB": hours.compactMap { h -> [String: Any]? in
                     h.fseventsdMB.map { ["hour": iso.string(from: h.start), "mb": $0] }
                 },
@@ -48,6 +51,24 @@ extension CLI {
         for t in top {
             let kind = ChurnRules.describe(t.group).map { "  \($0)" } ?? ""
             print("  \(String(repeating: " ", count: max(0, 8 - String(t.count).count)))\(t.count)  \(t.group.padding(toLength: width, withPad: " ", startingAt: 0))\(kind)")
+        }
+
+        let measured = ChurnWatch.loadSizes()
+        if !measured.isEmpty {
+            print("")
+            print("Sizes of the busiest folders (measured each 30 minutes):")
+            let now = Date()
+            let grew = Dictionary(uniqueKeysWithValues: ChurnRules.growth(measured, hours: Double(hoursBack), now: now, minGrowthMB: Int.min)
+                .map { ($0.group, $0) })
+            let w = measured.keys.map(\.count).max() ?? 0
+            for (g, list) in measured.sorted(by: { ($0.value.last?.mb ?? 0) > ($1.value.last?.mb ?? 0) }) {
+                guard let last = list.last else { continue }
+                var line = "  \(formatMB(last.mb).padding(toLength: 9, withPad: " ", startingAt: 0)) \(g.padding(toLength: w, withPad: " ", startingAt: 0))"
+                if let d = grew[g] {
+                    line += String(format: "  %@%@ in %.1f h", d.growthMB >= 0 ? "+" : "-", formatMB(abs(d.growthMB)), d.hours)
+                }
+                print(line)
+            }
         }
 
         let sizes = hours.compactMap(\.fseventsdMB)

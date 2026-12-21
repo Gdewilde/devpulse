@@ -54,6 +54,12 @@ extension CLI {
                              area: "Disk", text: text, fix: fix))
         }
 
+        // Folders that take the disk space
+        if let grew = ChurnWatch.shared.growthLine(hours: 2) {
+            out.append(.init(level: .watch, area: "Disk growth", text: grew,
+                             fix: "See all measured folders: devpulse churn"))
+        }
+
         // fseventsd and file changes
         let footprints = daemonFootprintsMB()
         for (name, mb) in footprints.sorted(by: { $0.key < $1.key }) {
