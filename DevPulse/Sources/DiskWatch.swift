@@ -359,7 +359,9 @@ final class DiskWatch {
         }
         if let h = DiskRules.hoursUntilFull(freeMB: s.freeMB, usedGrowthMBPerHour: growth) {
             lines.append(String(format: "Free space falls about %@ per hour: the disk is full in about %.0f hours.", formatMB(Int(growth ?? 0)), max(1, h)))
-            if let top = ChurnWatch.shared.topChangesLine() {
+            if let grew = ChurnWatch.shared.growthLine() {
+                lines.append(grew + " These folders take the space.")
+            } else if let top = ChurnWatch.shared.topChangesLine() {
                 lines.append(top + " One of these folders is the likely cause.")
             }
         }

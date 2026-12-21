@@ -53,4 +53,39 @@ final class ChurnWatchTests: XCTestCase {
         let d = Date(timeIntervalSince1970: 3600 * 10 + 1234)
         XCTAssertEqual(ChurnRules.hourStart(d).timeIntervalSince1970, 36000)
     }
+
+    func testFolderGrowth() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func at(_ min: Double, _ mb: Int) -> FolderSize { FolderSize(time: now.addingTimeInterval(-min * 60), mb: mb) }
+        let sizes: [String: [FolderSize]] = [
+            "~/Apps/wt-a/.cache": [at(300, 1000), at(60, 10_000), at(30, 13_000), at(0, 16_000)],
+            "~/Apps/wt-b/.cache": [at(60, 5000), at(0, 5500)],            // grew less than 1 GB
+            "~/Apps/wt-c/.cache": [at(10, 1000), at(0, 9000)],            // samples too close
+            "~/Apps/wt-d/.cache": [at(60, 9000), at(0, 2000)],            // shrank
+        ]
+        let g = ChurnRules.growth(sizes, hours: 2, now: now)
+        XCTAssertEqual(g.map(\.group), ["~/Apps/wt-a/.cache"])
+        XCTAssertEqual(g.first?.growthMB, 6000, "from the oldest sample in the window, not the 5 h old one")
+        XCTAssertEqual(g.first?.mb, 16_000)
+        XCTAssertEqual(g.first?.hours ?? 0, 1, accuracy: 0.01)
+
+        let all = ChurnRules.growth(sizes, hours: 2, now: now, minGrowthMB: Int.min)
+        XCTAssertEqual(all.last?.group, "~/Apps/wt-d/.cache")
+        XCTAssertEqual(all.last?.growthMB, -7000)
+    }
+
+    func testFoldersToMeasure() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let hour = ChurnHour(start: ChurnRules.hourStart(now), counts: [
+            "~/Apps/wt-a/.cache": 50_000, "~/Apps/wt-b/node_modules": 3000, "~/Apps/quiet": 10, "~": 99_999,
+        ], fseventsdMB: nil)
+        let sizes: [String: [FolderSize]] = [
+            "~/Apps/wt-a/.cache": [FolderSize(time: now.addingTimeInterval(-1800), mb: 9000)],
+            "~/Apps/old": [FolderSize(time: now.addingTimeInterval(-7 * 3600), mb: 99_000)],   // not followed after 6 h
+            "~/Apps/wt-z/.cache": [FolderSize(time: now.addingTimeInterval(-3600), mb: 20_000)],
+        ]
+        XCTAssertEqual(ChurnRules.foldersToMeasure(lastHour: [hour], sizes: sizes, now: now),
+                       ["~/Apps/wt-a/.cache", "~/Apps/wt-b/node_modules", "~/Apps/wt-z/.cache"])
+        XCTAssertEqual(ChurnRules.foldersToMeasure(lastHour: [hour], sizes: sizes, now: now, limit: 1), ["~/Apps/wt-a/.cache"])
+    }
 }

@@ -18,11 +18,29 @@ import CoreServices
 //
 // Stored in ~/Library/Application Support/DevPulse/churn.json (48 hours).
 // Read with: devpulse churn
+//
+// Change counts say where files change, not where the disk space goes. So
+// each 30 minutes ChurnWatch also measures (du) the folders with the most
+// changes in the last hour, and keeps their sizes for 48 hours. On 21 Dec
+// 2026 three test-build caches in ~/Apps/wt-* held 43 GB, and the disk
+// lost 46 GB in 50 minutes. Stored in folder-sizes.json.
 
 struct ChurnHour: Codable, Equatable {
     let start: Date
     var counts: [String: Int]
     var fseventsdMB: Int?
+}
+
+struct FolderSize: Codable, Equatable {
+    let time: Date
+    let mb: Int
+}
+
+struct FolderGrowth: Equatable {
+    let group: String
+    let mb: Int
+    let growthMB: Int
+    let hours: Double
 }
 
 enum ChurnRules {
@@ -95,6 +113,38 @@ enum ChurnRules {
         }
     }
 
+    /// The growth of each measured folder over the last `hours`: from the
+    /// oldest sample in the window to the newest. Needs samples at least 20
+    /// minutes apart. Only growth of `minGrowthMB` or more; most first.
+    static func growth(_ sizes: [String: [FolderSize]], hours: Double, now: Date,
+                       minGrowthMB: Int = 1024) -> [FolderGrowth] {
+        let since = now.addingTimeInterval(-hours * 3600)
+        return sizes.compactMap { group, list -> FolderGrowth? in
+            let window = list.filter { $0.time >= since && $0.time <= now }.sorted { $0.time < $1.time }
+            guard let first = window.first, let last = window.last,
+                  last.time.timeIntervalSince(first.time) >= 1200 else { return nil }
+            let g = last.mb - first.mb
+            guard g >= minGrowthMB else { return nil }
+            return FolderGrowth(group: group, mb: last.mb, growthMB: g, hours: last.time.timeIntervalSince(first.time) / 3600)
+        }
+        .sorted { ($0.growthMB, $1.group) > ($1.growthMB, $0.group) }
+    }
+
+    /// The folders to measure now: the busiest of the last hour, and the
+    /// ones measured in the last 6 hours (to follow them). At most `limit`.
+    static func foldersToMeasure(lastHour: [ChurnHour], sizes: [String: [FolderSize]], now: Date,
+                                 minChanges: Int = 2000, limit: Int = 5) -> [String] {
+        let busy = top(lastHour, limit: 3).filter { $0.count >= minChanges }.map(\.group)
+        let followed = sizes.filter { _, list in
+            (list.last?.time).map { now.timeIntervalSince($0) < 6 * 3600 } ?? false
+        }
+        .sorted { ($0.value.last?.mb ?? 0) > ($1.value.last?.mb ?? 0) }
+        .map(\.key)
+        var out: [String] = []
+        for g in busy + followed where !out.contains(g) && g != "~" { out.append(g) }
+        return Array(out.prefix(limit))
+    }
+
     static func hourStart(_ d: Date) -> Date {
         Date(timeIntervalSince1970: (d.timeIntervalSince1970 / 3600).rounded(.down) * 3600)
     }
@@ -107,6 +157,11 @@ final class ChurnWatch {
     private var stream: FSEventStreamRef?
     private var hours: [ChurnHour] = []
     private var saveTimer: Timer?
+    private var sizes: [String: [FolderSize]] = [:]
+    private var lastMeasure = Date.distantPast
+    private var measuring = false
+    /// du runs here, so that file events keep flowing on `queue`.
+    private let measureQueue = DispatchQueue(label: "devpulse.churn.measure", qos: .utility)
     private let home = NSHomeDirectory()
     private let keepHours = 48
     /// Most groups kept per hour, so a burst of new folders cannot grow the file.
@@ -121,10 +176,12 @@ final class ChurnWatch {
         queue.async { [weak self] in
             guard let self = self else { return }
             self.hours = Self.load()
+            self.sizes = Self.loadSizes()
+            self.lastMeasure = self.sizes.values.compactMap(\.last?.time).max() ?? .distantPast
             self.openStream()
         }
         saveTimer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
-            self?.queue.async { self?.save() }
+            self?.queue.async { self?.save(); self?.measureIfDue() }
         }
     }
 
@@ -195,9 +252,88 @@ final class ChurnWatch {
     private func save() {
         let cutoff = Date().addingTimeInterval(-Double(keepHours) * 3600)
         hours.removeAll { $0.start < cutoff }
+        for (g, list) in sizes {
+            let kept = list.filter { $0.time >= cutoff }
+            sizes[g] = kept.isEmpty ? nil : kept
+        }
         let enc = JSONEncoder()
         enc.dateEncodingStrategy = .iso8601
         if let data = try? enc.encode(hours) { try? data.write(to: Self.fileURL, options: .atomic) }
+        if let data = try? enc.encode(sizes) { try? data.write(to: Self.sizesURL, options: .atomic) }
+    }
+
+    /// Runs on `queue`. Each 30 minutes: du on the busy folders, on
+    /// `measureQueue`, 2 minutes at most per folder.
+    private func measureIfDue() {
+        let now = Date()
+        guard !measuring, now.timeIntervalSince(lastMeasure) >= 1800 else { return }
+        let lastHour = hours.filter { $0.start >= ChurnRules.hourStart(now.addingTimeInterval(-3600)) }
+        let groups = ChurnRules.foldersToMeasure(lastHour: lastHour, sizes: sizes, now: now)
+        lastMeasure = now
+        guard !groups.isEmpty else { return }
+        measuring = true
+        let home = self.home
+        measureQueue.async { [weak self] in
+            var results: [(String, FolderSize)] = []
+            for g in groups {
+                let path = home + g.dropFirst()
+                guard let mb = Self.sizeMB(path, timeout: 120) else { continue }
+                results.append((g, FolderSize(time: Date(), mb: mb)))
+            }
+            self?.queue.async {
+                guard let self = self else { return }
+                for (g, s) in results { self.sizes[g, default: []].append(s) }
+                self.measuring = false
+                self.save()
+            }
+        }
+    }
+
+    /// du -sk with a time limit. 0 when the folder is gone; nil when du
+    /// did not finish.
+    static func sizeMB(_ path: String, timeout: Double) -> Int? {
+        guard FileManager.default.fileExists(atPath: path) else { return 0 }
+        let p = Process()
+        let pipe = Pipe()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/du")
+        p.arguments = ["-sk", path]
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        killAfter(p, seconds: timeout)
+        let data = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationReason == .exit,
+              let kb = Int(String(decoding: data, as: UTF8.self).split(separator: "\t").first ?? "") else { return nil }
+        return kb / 1024
+    }
+
+    static var sizesURL: URL {
+        fileURL.deletingLastPathComponent().appendingPathComponent("folder-sizes.json")
+    }
+
+    static func loadSizes() -> [String: [FolderSize]] {
+        guard let data = try? Data(contentsOf: sizesURL) else { return [:] }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return (try? dec.decode([String: [FolderSize]].self, from: data)) ?? [:]
+    }
+
+    /// Sizes in memory (the app) or on disk (the CLI).
+    func sizesSnapshot() -> [String: [FolderSize]] {
+        stream == nil ? Self.loadSizes() : queue.sync { sizes }
+    }
+
+    /// "Folders that grew in the last 2 hours: ~/Apps/x/.cache, 18.4 GB now
+    /// (+6.2 GB in 1.0 h, a build or tool cache); ..." Nil when none grew 1 GB.
+    func growthLine(hours: Double = 2) -> String? {
+        let list = ChurnRules.growth(sizesSnapshot(), hours: hours, now: Date()).prefix(3)
+        guard !list.isEmpty else { return nil }
+        let text = list.map { g in
+            String(format: "%@, %@ now (+%@ in %.1f h%@)", g.group, formatMB(g.mb), formatMB(g.growthMB), g.hours,
+                   ChurnRules.describe(g.group).map { ", \($0)" } ?? "")
+        }.joined(separator: "; ")
+        return "Folders that grew in the last \(Int(hours)) hours: \(text)."
     }
 
     static func load() -> [ChurnHour] {
