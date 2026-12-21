@@ -767,7 +767,8 @@ func getDockerStats() -> DockerStats? {
         killAfter(dockerProc, seconds: 5) { DockerStatsGate.hung() }
         let dockerData = dockerPipe.fileHandleForReading.readDataToEndOfFile()
         dockerProc.waitUntilExit()
-        if dockerProc.terminationReason == .uncaughtSignal { notAnswering = true }
+        // A timeout calls hung(), which sets the pause, whatever the exit.
+        if dockerProc.terminationReason == .uncaughtSignal || DockerStatsGate.isPaused { notAnswering = true }
 
         if dockerProc.terminationStatus == 0,
            let dockerOutput = String(data: dockerData, encoding: .utf8) {

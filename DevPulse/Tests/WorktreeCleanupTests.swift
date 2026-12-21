@@ -107,7 +107,8 @@ final class WorktreeCleanupTests: XCTestCase {
         XCTAssertTrue(WorktreeScanner.isRebuildable("node_modules/"))
         XCTAssertTrue(WorktreeScanner.isRebuildable("packages/web/.next/"))
         XCTAssertTrue(WorktreeScanner.isRebuildable(".yarn/cache/"))
-        XCTAssertTrue(WorktreeScanner.isRebuildable("debug.log"))
+        XCTAssertFalse(WorktreeScanner.isRebuildable("run.log"), "an agent's log can be the only record")
+        XCTAssertFalse(WorktreeScanner.isRebuildable(".cache/"), "a tool can keep a database in .cache")
         XCTAssertFalse(WorktreeScanner.isRebuildable(".env.local"))
         XCTAssertFalse(WorktreeScanner.isRebuildable("dev.db"))
         XCTAssertFalse(WorktreeScanner.isRebuildable(".dev.vars"))
@@ -146,7 +147,7 @@ final class WorktreeCleanupTests: XCTestCase {
         func git(_ args: String..., in dir: String) {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"] + args
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0", "-c", "maintenance.auto=false"] + args
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
             try? p.run(); p.waitUntilExit()
         }
@@ -192,7 +193,7 @@ final class WorktreeCleanupTests: XCTestCase {
         func git(_ args: String..., in dir: String) {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"] + args
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0", "-c", "maintenance.auto=false"] + args
             var env = ProcessInfo.processInfo.environment
             env["GIT_AUTHOR_DATE"] = "2026-01-01T10:00:00"; env["GIT_COMMITTER_DATE"] = "2026-01-01T10:00:00"
             p.environment = env
@@ -236,7 +237,7 @@ final class WorktreeCleanupTests: XCTestCase {
         func git(_ args: String..., in dir: String) {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t"] + args
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0", "-c", "maintenance.auto=false"] + args
             var env = ProcessInfo.processInfo.environment
             env["GIT_AUTHOR_DATE"] = "2026-01-01T10:00:00"; env["GIT_COMMITTER_DATE"] = "2026-01-01T10:00:00"
             p.environment = env
@@ -248,13 +249,22 @@ final class WorktreeCleanupTests: XCTestCase {
         git("add", ".", in: main)
         git("commit", "-qm", "init", in: main)
         git("config", "status.showUntrackedFiles", "no", in: main)
-        let names = ["wt-untracked", "wt-skip", "wt-outer", "wt-clean"]
+        let names = ["wt-untracked", "wt-skip", "wt-outer", "wt-clean", "wt-nested", "wt-reflog"]
         for n in names { git("worktree", "add", "-q", root.appendingPathComponent(n).path, "-b", n, in: main) }
         git("worktree", "add", "-q", root.appendingPathComponent("wt-outer/inner").path, "-b", "inner", in: main)
         try "work".write(toFile: root.appendingPathComponent("wt-untracked/new.txt").path, atomically: true, encoding: .utf8)
         let skip = root.appendingPathComponent("wt-skip").path
         git("update-index", "--skip-worktree", "config.txt", in: skip)
         try "local".write(toFile: skip + "/config.txt", atomically: true, encoding: .utf8)
+        // A folder named .git that git skips: notes/.git/important.txt.
+        let nested = root.appendingPathComponent("wt-nested/notes/.git").path
+        try fm.createDirectory(atPath: nested, withIntermediateDirectories: true)
+        try "x".write(toFile: nested + "/important.txt", atomically: true, encoding: .utf8)
+        // A commit made on a detached HEAD, then left.
+        let reflog = root.appendingPathComponent("wt-reflog").path
+        git("checkout", "-q", "--detach", in: reflog)
+        git("commit", "-q", "--allow-empty", "-m", "lost", in: reflog)
+        git("checkout", "-q", "wt-reflog", in: reflog)
         let old = Date(timeIntervalSinceNow: -30 * 86400)
         for n in names + ["inner"] {
             for f in ["HEAD", "index", "logs/HEAD"] {
@@ -267,6 +277,15 @@ final class WorktreeCleanupTests: XCTestCase {
         XCTAssertEqual(verdict("wt-untracked"), .keep("has uncommitted changes"))
         XCTAssertEqual(verdict("wt-skip"), .keep("has files marked skip-worktree or assume-unchanged"))
         XCTAssertEqual(verdict("wt-outer"), .keep("another worktree is inside it"))
+        XCTAssertEqual(verdict("wt-nested"), .keep("has a nested .git folder (another repo inside)"))
+        XCTAssertEqual(verdict("wt-reflog"), .keep("has commits in its own reflog that are in no branch"))
         XCTAssertTrue(verdict("wt-clean")?.isRemovable ?? false)
+    }
+
+    func testOfflineFolderIsKeptNotPruned() {
+        var f = WorktreeFacts()
+        f.offline = true
+        f.prunable = false
+        XCTAssertEqual(WorktreeRules.verdict(f, now: now), .keep("folder not found, and its parent folder neither (an offline disk?)"))
     }
 }

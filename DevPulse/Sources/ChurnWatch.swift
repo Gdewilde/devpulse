@@ -131,15 +131,18 @@ enum ChurnRules {
     }
 
     /// The folders to measure now: the busiest of the last hour, and the
-    /// ones measured in the last 6 hours (to follow them). At most `limit`.
-    static func foldersToMeasure(lastHour: [ChurnHour], sizes: [String: [FolderSize]], now: Date,
+    /// measured ones that were busy in some hour of the last 6 (to follow
+    /// them; a quiet folder stops being measured). At most `limit`.
+    static func foldersToMeasure(recentHours: [ChurnHour], sizes: [String: [FolderSize]], now: Date,
                                  minChanges: Int = 2000, limit: Int = 5) -> [String] {
-        let busy = top(lastHour, limit: 3).filter { $0.count >= minChanges }.map(\.group)
-        let followed = sizes.filter { _, list in
-            (list.last?.time).map { now.timeIntervalSince($0) < 6 * 3600 } ?? false
-        }
-        .sorted { ($0.value.last?.mb ?? 0) > ($1.value.last?.mb ?? 0) }
-        .map(\.key)
+        let lastHourStart = hourStart(now.addingTimeInterval(-3600))
+        let busy = top(recentHours.filter { $0.start >= lastHourStart }, limit: 3)
+            .filter { $0.count >= minChanges }.map(\.group)
+        let sixHoursStart = hourStart(now.addingTimeInterval(-6 * 3600))
+        let busyLately = Set(recentHours.filter { $0.start >= sixHoursStart }
+            .flatMap { h in h.counts.filter { $0.value >= minChanges }.map(\.key) })
+        let followed = sizes.keys.filter { busyLately.contains($0) }
+            .sorted { (sizes[$0]?.last?.mb ?? 0) > (sizes[$1]?.last?.mb ?? 0) }
         var out: [String] = []
         for g in busy + followed where !out.contains(g) && g != "~" { out.append(g) }
         return Array(out.prefix(limit))
@@ -267,8 +270,7 @@ final class ChurnWatch {
     private func measureIfDue() {
         let now = Date()
         guard !measuring, now.timeIntervalSince(lastMeasure) >= 1800 else { return }
-        let lastHour = hours.filter { $0.start >= ChurnRules.hourStart(now.addingTimeInterval(-3600)) }
-        let groups = ChurnRules.foldersToMeasure(lastHour: lastHour, sizes: sizes, now: now)
+        let groups = ChurnRules.foldersToMeasure(recentHours: hours, sizes: sizes, now: now)
         lastMeasure = now
         guard !groups.isEmpty else { return }
         measuring = true
@@ -321,7 +323,7 @@ final class ChurnWatch {
 
     /// Sizes in memory (the app) or on disk (the CLI).
     func sizesSnapshot() -> [String: [FolderSize]] {
-        stream == nil ? Self.loadSizes() : queue.sync { sizes }
+        queue.sync { stream == nil ? Self.loadSizes() : sizes }
     }
 
     /// "Folders that grew in the last 2 hours: ~/Apps/x/.cache, 18.4 GB now
@@ -345,7 +347,7 @@ final class ChurnWatch {
 
     /// Hours in memory (the app) or on disk (the CLI).
     func snapshot() -> [ChurnHour] {
-        stream == nil ? Self.load() : queue.sync { hours }
+        queue.sync { stream == nil ? Self.load() : hours }
     }
 
     /// "Most file changes in the last 2 hours: ~/Apps/x/.cache (129388, a

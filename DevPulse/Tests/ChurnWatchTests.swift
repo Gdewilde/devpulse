@@ -84,8 +84,13 @@ final class ChurnWatchTests: XCTestCase {
             "~/Apps/old": [FolderSize(time: now.addingTimeInterval(-7 * 3600), mb: 99_000)],   // not followed after 6 h
             "~/Apps/wt-z/.cache": [FolderSize(time: now.addingTimeInterval(-3600), mb: 20_000)],
         ]
-        XCTAssertEqual(ChurnRules.foldersToMeasure(lastHour: [hour], sizes: sizes, now: now),
+        let earlier = ChurnHour(start: ChurnRules.hourStart(now.addingTimeInterval(-3 * 3600)), counts: [
+            "~/Apps/wt-z/.cache": 9000,
+        ], fseventsdMB: nil)
+        XCTAssertEqual(ChurnRules.foldersToMeasure(recentHours: [earlier, hour], sizes: sizes, now: now),
                        ["~/Apps/wt-a/.cache", "~/Apps/wt-b/node_modules", "~/Apps/wt-z/.cache"])
-        XCTAssertEqual(ChurnRules.foldersToMeasure(lastHour: [hour], sizes: sizes, now: now, limit: 1), ["~/Apps/wt-a/.cache"])
+        XCTAssertEqual(ChurnRules.foldersToMeasure(recentHours: [hour], sizes: sizes, now: now),
+                       ["~/Apps/wt-a/.cache", "~/Apps/wt-b/node_modules"], "wt-z was not busy lately: no more du")
+        XCTAssertEqual(ChurnRules.foldersToMeasure(recentHours: [earlier, hour], sizes: sizes, now: now, limit: 1), ["~/Apps/wt-a/.cache"])
     }
 }

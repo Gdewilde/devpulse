@@ -548,7 +548,8 @@ final class MemoryGuardrail {
     /// Runs on `workQueue`.
     private func runStandingRestart(name: String, memoryMB: Int, reason: String) -> RuleRun {
         let key = RuleKey.restart(name)
-        guard StandingRules.shared.hasRule(key), DaemonRestartHelper.isInstalled else { return .noRule }
+        guard StandingRules.shared.hasRule(key), DaemonRestartHelper.isInstalled,
+              !StandingRules.shared.failedRecently(key) else { return .noRule }
         guard StandingRules.shared.claimRun(key: key) != nil else { return .cooldown }
         log("RULE: restart \(name) (\(format(mb: memoryMB))) without a prompt — \(reason)")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -558,8 +559,8 @@ final class MemoryGuardrail {
             if ok {
                 OffenderLog.shared.record(name: name, kind: "restarted", mb: memoryMB)
             } else {
-                // No cooldown after a failure: the next critical check prompts.
-                StandingRules.shared.releaseRun(key: key)
+                // For 30 minutes the rule steps aside: the next check prompts.
+                StandingRules.shared.markFailed(key: key)
             }
             let msg = ok ? "Restarted \(name) (was \(self.format(mb: memoryMB))) by your rule"
                          : "Your rule could not restart \(name)"
