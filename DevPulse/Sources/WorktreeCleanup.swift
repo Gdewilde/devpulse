@@ -55,6 +55,8 @@ struct WorktreeFacts: Equatable {
     /// A rebase, merge, cherry-pick, revert or bisect in progress, or an
     /// index.lock: work that lives only in the worktree's git data.
     var operationInProgress: String?
+    /// At <path>.devpulse-removing: an earlier run stopped half way.
+    var leftAside = false
     /// The .git file is missing or not a small regular file.
     var badGitFile = false
     /// A submodule folder that holds files but no .git: git status does
@@ -98,6 +100,7 @@ enum WorktreeRules {
     /// Cheap checks first: callers skip git status when this says keep.
     static func verdictBeforeStatus(_ f: WorktreeFacts, now: Date) -> WorktreeVerdict? {
         if f.isMain { return .keep("main checkout") }
+        if f.leftAside { return .keep("left aside by an interrupted DevPulse run; --clean moves it back") }
         if f.locked { return .keep("locked") }
         if f.offline { return .keep("folder not found, and its parent folder neither (an offline disk?)") }
         if f.isSymlink { return .keep("the worktree path is a symlink") }
@@ -285,9 +288,11 @@ enum WorktreeScanner {
     /// The verdict for one worktree. `cwds` nil means the process list is
     /// unknown: then every worktree counts as in use.
     static func verdict(for e: WorktreeEntry, isMain: Bool, repo: String, defaultRef: String?,
-                        gone: Set<String>, cwds: [String]?, otherWorktrees: [String] = [], now: Date) -> WorktreeVerdict {
+                        gone: Set<String>, cwds: [String]?, otherWorktrees: [String] = [], now: Date,
+                        movedByThisRun: Bool = false) -> WorktreeVerdict {
         var f = WorktreeFacts()
         f.isMain = isMain || e.bare
+        f.leftAside = !movedByThisRun && WorktreeCleaner.asideMarker(e.path) != nil
         f.locked = e.locked
         let fm = FileManager.default
         if !fm.fileExists(atPath: e.path) {
@@ -777,6 +782,99 @@ struct WorktreeRemoval {
 }
 
 enum WorktreeCleaner {
+    static let asideSuffix = ".devpulse-removing"
+    static let markerName = "devpulse-aside"
+
+    /// The original path, when DevPulse moved this worktree aside: a marker
+    /// file in its git folder holds it. Nil for any other worktree, also
+    /// one that a user named *.devpulse-removing.
+    static func asideMarker(_ path: String) -> String? {
+        guard let admin = WorktreeScanner.gitDir(ofWorktree: path) else { return nil }
+        let file = admin + "/" + markerName
+        var st = stat()
+        guard lstat(file, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size < 4096 else { return nil }
+        return (try? String(contentsOfFile: file, encoding: .utf8))?.trimmingCharacters(in: .newlines)
+    }
+
+    static func setMarker(_ path: String, original: String?) {
+        guard let admin = WorktreeScanner.gitDir(ofWorktree: path) else { return }
+        let file = admin + "/" + markerName
+        if let original { try? original.write(toFile: file, atomically: true, encoding: .utf8) }
+        else { try? FileManager.default.removeItem(atPath: file) }
+    }
+
+    static func lastLine(_ text: String) -> String {
+        text.split(separator: "\n").last.map { String($0).replacingOccurrences(of: "fatal: ", with: "") } ?? "no reason given"
+    }
+
+    static func samePath(_ a: String, _ b: String) -> Bool {
+        a == b || URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
+    }
+
+    /// git worktree move, made safe: nothing may be at `dest` (git would
+    /// move the worktree into a folder there), and afterwards git must list
+    /// the worktree at `dest`. When git fails after its rename (it renames
+    /// first, then writes its own data), the folder is renamed back.
+    /// Returns nil on success, else the reason.
+    static func move(_ src: String, to dest: String, repo: String, force: Bool) -> String? {
+        var st = stat()
+        if lstat(dest, &st) == 0 { return "\(dest) already exists" }
+        let args = ["worktree", "move"] + (force ? ["-f", "-f"] : []) + [src, dest]
+        let r = WorktreeScanner.gitWithErrors(args, in: repo, timeout: 120)
+        let fm = FileManager.default
+        if r.status != 0 {
+            if !fm.fileExists(atPath: src) && fm.fileExists(atPath: dest) && rename(dest, src) != 0 {
+                return "git failed half way (\(lastLine(r.err))); the folder is at \(dest)"
+            }
+            return lastLine(r.err)
+        }
+        let list = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
+        guard list.contains(where: { samePath($0.path, dest) }) else { return "git does not list it at \(dest) after the move" }
+        return nil
+    }
+
+    /// Undo DevPulse's own move (also for a worktree locked in the
+    /// meantime: -f -f). Returns the text for the report.
+    static func moveBack(_ aside: String, to path: String, repo: String, why: String) -> String {
+        if let err = move(aside, to: path, repo: repo, force: true) {
+            // The marker stays: the next --clean moves it back.
+            appendGuardrailLog("Worktree left aside: \(aside) (\(err))")
+            return "\(why). It could not move back (\(err)): it is at \(aside). Move it with: git -C \(repo) worktree move \(aside) \(path)"
+        }
+        setMarker(path, original: nil)
+        return why
+    }
+
+    /// Ignore SIGINT, SIGTERM and SIGHUP for a moment (the CLI); returns
+    /// the old handlers.
+    static func holdSignals() -> [Int32: sig_t?] {
+        var old: [Int32: sig_t?] = [:]
+        for sig in [SIGINT, SIGTERM, SIGHUP] { old[sig] = signal(sig, SIG_IGN) }
+        return old
+    }
+
+    static func releaseSignals(_ old: [Int32: sig_t?]) {
+        for (sig, h) in old { signal(sig, h ?? SIG_DFL) }
+    }
+
+    /// Worktrees left at <path>.devpulse-removing by a run that was stopped
+    /// (SIGKILL, a crash): move each back when its old path is free.
+    static func restoreLeftAside(repo: String) -> [String] {
+        let list = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
+        var notes: [String] = []
+        for e in list {
+            guard let original = asideMarker(e.path) else { continue }
+            if let err = move(e.path, to: original, repo: repo, force: true) {
+                notes.append("\(e.path) was left aside by an earlier run and could not move back (\(err))")
+            } else {
+                setMarker(original, original: nil)
+                notes.append("moved \(e.path) back to \(original)")
+                appendGuardrailLog("Worktree moved back after an interrupted run: \(original)")
+            }
+        }
+        return notes
+    }
+
     static func adminDirGone(_ path: String, repo: String) -> Bool {
         FileManager.default.fileExists(atPath: path) && WorktreeScanner.adminDir(for: path, repo: repo) == nil
     }
@@ -789,6 +887,9 @@ enum WorktreeCleaner {
         // The scan can be an hour old: check each worktree again, all the
         // checks, just before it goes.
         let byRepo = Dictionary(grouping: report.removable, by: \.repo)
+        for repo in Set(report.items.map(\.repo)) {
+            for note in restoreLeftAside(repo: repo) { progress?(note) }
+        }
         for (repo, items) in byRepo {
             let entries = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
             let defaultRef = WorktreeScanner.defaultBranchRef(repo)
@@ -811,25 +912,31 @@ enum WorktreeCleaner {
                 // So first move the worktree aside: a tool that writes to the
                 // old path then gets an error, not a silent loss. Then check
                 // it again in its new place, and remove it only then.
-                let aside = item.path + ".devpulse-removing"
-                guard !FileManager.default.fileExists(atPath: aside),
-                      WorktreeScanner.git(["worktree", "move", item.path, aside], in: repo, timeout: 120).status == 0 else {
-                    result.failed.append((item.path, "git could not move it aside"))
+                let aside = item.path + WorktreeCleaner.asideSuffix
+                // Signals wait until the worktree is removed or back in place.
+                let held = WorktreeCleaner.holdSignals()
+                defer { WorktreeCleaner.releaseSignals(held) }
+                WorktreeCleaner.setMarker(item.path, original: item.path)
+                if let err = WorktreeCleaner.move(item.path, to: aside, repo: repo, force: false) {
+                    WorktreeCleaner.setMarker(item.path, original: nil)
+                    result.failed.append((item.path, "not moved aside: \(err)"))
+                    progress?("kept \(item.path): not moved aside: \(err)")
                     continue
                 }
                 let moved = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
-                let again: WorktreeVerdict = moved.firstIndex(where: { $0.path == aside }).map { j in
+                let again: WorktreeVerdict = moved.firstIndex(where: { WorktreeCleaner.samePath($0.path, aside) }).map { j in
                     WorktreeScanner.verdict(for: moved[j], isMain: j == 0, repo: repo, defaultRef: defaultRef, gone: gone,
-                                            cwds: WorktreeScanner.processWorkingFolders(), otherWorktrees: moved.map(\.path), now: Date())
+                                            cwds: WorktreeScanner.processWorkingFolders(), otherWorktrees: moved.map(\.path), now: Date(),
+                                            movedByThisRun: true)
                 } ?? .keep("not found after the move")
                 guard again.isRemovable else {
-                    let back = WorktreeScanner.git(["worktree", "move", aside, item.path], in: repo, timeout: 120).status == 0
                     let why: String = { if case .keep(let w) = again { return w }; return "changed" }()
-                    result.failed.append((item.path, back ? why : "\(why); it stays at \(aside)"))
-                    progress?("kept \(item.path): \(why)")
+                    let text = WorktreeCleaner.moveBack(aside, to: item.path, repo: repo, why: why)
+                    result.failed.append((item.path, text))
+                    progress?("kept \(item.path): \(text)")
                     continue
                 }
-                let r = WorktreeScanner.git(["worktree", "remove", aside], in: repo, timeout: 600)
+                let r = WorktreeScanner.gitWithErrors(["worktree", "remove", aside], in: repo, timeout: 600)
                 if r.status == 0 {
                     result.removed.append(item.path)
                     result.freedMB += item.sizeMB ?? 0
@@ -841,9 +948,10 @@ enum WorktreeCleaner {
                     appendGuardrailLog("Worktree removal stopped half way: \(aside)")
                     progress?("half removed \(item.path)")
                 } else {
-                    let back = WorktreeScanner.git(["worktree", "move", aside, item.path], in: repo, timeout: 120).status == 0
-                    result.failed.append((item.path, "git refused (changed or untracked files)" + (back ? "" : "; it stays at \(aside)")))
-                    progress?("kept \(item.path): git refused")
+                    let why = "git refused: " + WorktreeCleaner.lastLine(r.err)
+                    let text = WorktreeCleaner.moveBack(aside, to: item.path, repo: repo, why: why)
+                    result.failed.append((item.path, text))
+                    progress?("kept \(item.path): \(text)")
                 }
             }
         }
