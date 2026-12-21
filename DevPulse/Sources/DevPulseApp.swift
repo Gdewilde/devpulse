@@ -519,6 +519,22 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 try? p.run()
             }
 
+        case .restartHungDocker:
+            let alert = NSAlert()
+            alert.messageText = "Restart Docker Desktop?"
+            alert.informativeText = "Docker Desktop does not answer. A hung app that watches files can make fseventsd keep its events in memory. "
+                + "DevPulse asks Docker Desktop to quit. If it does not quit in 60 seconds, DevPulse stops its processes. Then it starts Docker Desktop again. Running containers stop."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Restart Docker Desktop")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            appendGuardrailLog("User chose: restart hung Docker Desktop")
+            restartDockerVM { [weak self] _, message in
+                notifyUser(title: "Docker Desktop", body: message)
+                self?.appState.lastGuardrailEvent = message
+                self?.refreshData()
+            }
+
         case .restartDockerVM:
             restartDockerVM { [weak self] success, message in
                 if success { self?.refreshData() }

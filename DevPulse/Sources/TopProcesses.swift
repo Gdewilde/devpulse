@@ -820,37 +820,81 @@ private func parseMemoryString(_ s: String) -> Int {
 /// Containers will restart automatically after the VM reboots.
 func restartDockerVM(completion: @escaping (Bool, String) -> Void) {
     DispatchQueue.global(qos: .userInitiated).async {
-        // Quit Docker Desktop gracefully
-        let quitScript = "tell application \"Docker\" to quit"
-        let quitProc = Process()
-        quitProc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        quitProc.arguments = ["-e", quitScript]
-        quitProc.standardOutput = FileHandle.nullDevice
-        quitProc.standardError = FileHandle.nullDevice
-        try? quitProc.run()
-        quitProc.waitUntilExit()
+        let r = restartDockerDesktop()
+        DispatchQueue.main.async { completion(r.ok, r.message) }
+    }
+}
 
-        // Wait for Docker to fully stop
-        Thread.sleep(forTimeInterval: 5)
+/// The user's Docker Desktop processes (the app, its backend, the VM).
+/// com.docker.vmnetd runs as root and stays.
+func dockerDesktopPIDs() -> [pid_t] {
+    runTool("/usr/bin/pgrep", ["-u", "\(getuid())", "-f", "/Applications/Docker.app/"])
+        .split(separator: "\n").compactMap { pid_t($0.trimmingCharacters(in: .whitespaces)) }
+}
 
-        // Relaunch Docker Desktop
-        let launchProc = Process()
-        launchProc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        launchProc.arguments = ["-a", "Docker"]
-        launchProc.standardOutput = FileHandle.nullDevice
-        launchProc.standardError = FileHandle.nullDevice
-        do {
-            try launchProc.run()
-            launchProc.waitUntilExit()
-            DispatchQueue.main.async {
-                completion(true, "Docker VM restarted. Memory reclaimed.")
-            }
-        } catch {
-            DispatchQueue.main.async {
-                completion(false, "Failed to restart Docker Desktop")
-            }
+/// Quit Docker Desktop and start it again. A hung Docker Desktop does not
+/// answer the quit request: after 60 s its processes get SIGTERM, then
+/// SIGKILL. Running containers stop. Blocks for up to 4 minutes.
+func restartDockerDesktop() -> (ok: Bool, message: String) {
+    let quit = Process()
+    quit.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    quit.arguments = ["-e", "tell application \"Docker\" to quit"]
+    quit.standardOutput = FileHandle.nullDevice
+    quit.standardError = FileHandle.nullDevice
+    if (try? quit.run()) != nil {
+        killAfter(quit, seconds: 20)
+        quit.waitUntilExit()
+    }
+
+    func waitGone(_ seconds: Int) -> Bool {
+        for _ in 0..<seconds {
+            if dockerDesktopPIDs().isEmpty { return true }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        return dockerDesktopPIDs().isEmpty
+    }
+
+    var forced = false
+    if !waitGone(60) {
+        forced = true
+        for pid in dockerDesktopPIDs() { kill(pid, SIGTERM) }
+        if !waitGone(10) {
+            for pid in dockerDesktopPIDs() { kill(pid, SIGKILL) }
+            _ = waitGone(5)
         }
     }
+    let how = forced ? "Docker Desktop did not quit, so DevPulse stopped it" : "Docker Desktop quit"
+    guard dockerDesktopPIDs().isEmpty else {
+        appendGuardrailLog("Docker restart failed: processes still run after SIGKILL")
+        return (false, "Docker Desktop still runs. Quit it in Activity Monitor.")
+    }
+
+    let open = Process()
+    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    open.arguments = ["-a", "Docker"]
+    guard (try? open.run()) != nil else { return (false, "\(how), but it did not start again.") }
+    open.waitUntilExit()
+
+    // Wait for the engine to answer (2 minutes at most).
+    var answers = false
+    if let docker = dockerCLIPath() {
+        for _ in 0..<12 {
+            Thread.sleep(forTimeInterval: 10)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: docker)
+            p.arguments = ["version", "--format", "{{.Server.Version}}"]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { break }
+            killAfter(p, seconds: 5)
+            p.waitUntilExit()
+            if p.terminationStatus == 0 { answers = true; break }
+        }
+    }
+    DockerStatsGate.reset()
+    let msg = "\(how) and started again." + (answers ? " The engine answers." : " The engine does not answer yet.")
+    appendGuardrailLog("Docker restart — \(msg)")
+    return (true, msg)
 }
 
 /// Check if OrbStack is installed as a lighter Docker alternative.
@@ -1192,6 +1236,11 @@ enum DockerStatsGate {
     static func hung() {
         lock.lock(); defer { lock.unlock() }
         pauseUntil = Date().addingTimeInterval(300)
+    }
+
+    static func reset() {
+        lock.lock(); defer { lock.unlock() }
+        pauseUntil = .distantPast
     }
 }
 
