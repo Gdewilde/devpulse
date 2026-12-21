@@ -1,0 +1,24 @@
+DevPulse/Sources/DevPulseApp.swift
+  s_9fdbaa527b350b::t_2f044e8f03cbbd 99
+DevPulse/Sources/DiskWatch.swift
+  s_9fdbaa527b350b::t_2f044e8f03cbbd 255-264,318
+  s_9fdbaa527b350b::t_52e4a0d1a2fd82 319-320
+DevPulse/Sources/ChurnWatch.swift
+  s_9fdbaa527b350b::t_b37ed7f485faab 215-226,232
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f683f0598807090616f9e0aa29ba13c4fc2c1d19",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
