@@ -39,4 +39,8 @@ final class TimelineChartTests: XCTestCase {
         XCTAssertNil(d.points.first!.diskFreeGB)
         XCTAssertEqual(d.point(near: now)?.usedGB, 20)
     }
+
+    func testDockerRestartIsARestartMark() {
+        XCTAssertEqual(GuardrailLogEvents.kind(of: "Docker restart — Docker Desktop quit and started again."), .restart)
+    }
 }

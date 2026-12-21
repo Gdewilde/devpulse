@@ -52,7 +52,7 @@ enum GuardrailLogEvents {
     /// (warnings: there are too many; "started"; "no answer").
     static func kind(of message: String) -> TimelineMark.Kind? {
         if message.hasPrefix("RULE: ") || message.hasPrefix("RULE result") || message.hasPrefix("RULE added") { return .rule }
-        if message.hasPrefix("User chose restart") { return .restart }
+        if message.hasPrefix("User chose restart") || message.hasPrefix("Docker restart") { return .restart }
         if message.hasPrefix("User chose kill") { return .kill }
         if message.hasPrefix("User chose clean") || message.hasPrefix("Worktrees removed") { return .clean }
         if message.hasPrefix("CRITICAL pressure — paused") { return .pause }
