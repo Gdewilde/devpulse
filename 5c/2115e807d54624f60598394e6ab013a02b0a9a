@@ -1,0 +1,32 @@
+DevPulse/Tests/WorktreeCleanupTests.swift
+  s_9fdbaa527b350b::t_d6c0389401dd8a 161-193,196-198,201-202
+  s_9fdbaa527b350b::t_08b971cfe782ce 194-195,199-200
+  s_9fdbaa527b350b::t_3017f98b3253f8 49,99-110,112-120,122,124-160
+  s_9fdbaa527b350b::t_d5649dd654e56b 111
+DevPulse/Sources/DevPulseApp.swift
+  s_9fdbaa527b350b::t_c4768abb94a4f2 871
+DevPulse/Sources/DiskWatch.swift
+  s_9fdbaa527b350b::t_c4768abb94a4f2 370
+  s_9fdbaa527b350b::t_370af3a1712541 417
+README.md
+  s_9fdbaa527b350b::t_d5649dd654e56b 127
+DevPulse/Sources/WorktreeCleanup.swift
+  s_9fdbaa527b350b::t_370af3a1712541 12-13,19-20,34-36,61,78,224-227,233-234,243-245,250,293-297,300-315,317-321,323,326-328,330-331,368-370,372-398,401-402,417,424,428-429
+  s_9fdbaa527b350b::t_d5649dd654e56b 298-299
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5c2115e807d54624f60598394e6ab013a02b0a9a",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
