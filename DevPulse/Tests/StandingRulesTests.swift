@@ -95,4 +95,16 @@ final class StandingRulesTests: XCTestCase {
         app.recordAnswer(key: RuleKey.diskCleanSafe, yes: true, at: now)
         XCTAssertTrue(StandingRules(directory: dir).rules.isEmpty, "the app's next save does not bring the rule back")
     }
+
+    func testAFailedRunStepsAsideFor30Minutes() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let rules = StandingRules(directory: dir)
+        rules.add(key: key, label: "Restart fseventsd", at: now)
+        XCTAssertNotNil(rules.claimRun(key: key, now: now))
+        rules.markFailed(key: key, at: now)
+        XCTAssertTrue(rules.failedRecently(key, now: now.addingTimeInterval(60)))
+        XCTAssertFalse(rules.failedRecently(key, now: now.addingTimeInterval(31 * 60)))
+        XCTAssertNotNil(rules.claimRun(key: key, now: now.addingTimeInterval(60)), "no cooldown from the failed run")
+    }
 }

@@ -17,6 +17,9 @@ struct StandingRule: Codable, Equatable {
     let label: String
     let createdAt: Date
     var lastRun: Date?
+    /// The last run that failed. For 30 minutes after it, the rule does
+    /// not act: the normal prompt shows (with the password option).
+    var failedAt: Date? = nil
     var runs: Int
 }
 
@@ -204,14 +207,23 @@ final class StandingRules {
         }
     }
 
-    /// Undo a claim when the run failed, so that the next check can act
-    /// again (or prompt) at once.
-    func releaseRun(key: String) {
+    /// Record a failed run. For 30 minutes the rule then steps aside, so
+    /// that the prompt shows; no retry loop.
+    func markFailed(key: String, at now: Date = Date()) {
         locked {
             guard let i = store.rules.firstIndex(where: { $0.key == key }) else { return }
+            store.rules[i].failedAt = now
             store.rules[i].lastRun = nil
             store.rules[i].runs = max(0, store.rules[i].runs - 1)
             save()
+        }
+    }
+
+    /// True while the last failure is less than 30 minutes old.
+    func failedRecently(_ key: String, now: Date = Date()) -> Bool {
+        locked {
+            guard let f = rule(key)?.failedAt else { return false }
+            return now.timeIntervalSince(f) < StandingRuleLogic.cooldown
         }
     }
 
