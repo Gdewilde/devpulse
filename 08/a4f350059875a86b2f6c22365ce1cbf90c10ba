@@ -1,0 +1,21 @@
+scripts/test.sh
+  s_f45024abac5127::t_bf2704784ab3b2 64-65
+scripts/xctest-shim/XCTest.swift
+  s_f45024abac5127::t_168fda7d4bd59d 18,34-51,169-174,176
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "08a4f350059875a86b2f6c22365ce1cbf90c10ba",
+  "prompts": {},
+  "sessions": {
+    "s_f45024abac5127": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "676d42f8-5311-48a4-a5bf-e12288ee21bd",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
