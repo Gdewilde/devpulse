@@ -1,0 +1,33 @@
+DevPulse/Sources/FileSizer.swift
+  s_667a566a444089::t_58e046c8563905 1-158
+  s_667a566a444089::t_9b3be04bdaae5e 159-161
+DevPulse/Sources/OwnerPrune.swift
+  s_667a566a444089::t_048089472e33e3 1-281
+DevPulse/Tests/FileSizerTests.swift
+  s_667a566a444089::t_2c018b27f4da14 1-88
+DevPulse/Sources/CLI+Prune.swift
+  s_667a566a444089::t_376d54676d82be 1-136
+  s_667a566a444089::t_8b1c1c39056aa0 137-146
+DevPulse/Tests/OwnerPruneTests.swift
+  s_667a566a444089::t_d7f08ee0e533af 1-106
+DevPulse/Sources/CLI.swift
+  s_667a566a444089::t_db0361772aa51f 17,59-60,821-826
+README.md
+  s_667a566a444089::t_339d7b687c7a1d 129-130,435-436
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c7506658d2b217eed275fab27b7666ba9634fa48",
+  "prompts": {},
+  "sessions": {
+    "s_667a566a444089": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9f8163-9747-4478-94fa-72d8cb96012b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
