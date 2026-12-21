@@ -206,9 +206,11 @@ enum WorktreeScanner {
 
     /// Scan every worktree of every main repo under ~/Apps. Slow: git status
     /// runs in each worktree that passes the cheap checks. Blocks.
+    /// `cwds`: the working folders of all processes; nil reads them with
+    /// lsof (tests pass their own list).
     static func scan(root: String = NSHomeDirectory() + "/Apps", withSizes: Bool = true,
-                     now: Date = Date()) -> WorktreeReport {
-        let cwds = processWorkingFolders()
+                     now: Date = Date(), cwds given: [String]? = nil) -> WorktreeReport {
+        let cwds = given ?? processWorkingFolders()
         var items: [WorktreeReport.Item] = []
         let lock = NSLock()
 
