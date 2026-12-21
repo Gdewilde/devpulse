@@ -60,6 +60,11 @@ if [[ -f "$LOCAL_MODELS_JSON" ]]; then
     cp "$LOCAL_MODELS_JSON" "$APP_BUNDLE/Contents/Resources/models.json"
 fi
 
+# The DevPulse Tabs Chrome extension. `devpulse chrome setup` copies it to
+# ~/Library/Application Support/DevPulse/ChromeExtension for "Load unpacked".
+rm -rf "$APP_BUNDLE/Contents/Resources/ChromeExtension"
+cp -R "$SRC_DIR/Resources/ChromeExtension" "$APP_BUNDLE/Contents/Resources/ChromeExtension"
+
 # Create Info.plist
 cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
