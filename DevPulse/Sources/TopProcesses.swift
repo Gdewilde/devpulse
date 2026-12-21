@@ -680,8 +680,12 @@ struct DockerStats {
     let containerCount: Int      // Number of running containers
     let isRunning: Bool          // Whether Docker Desktop is running
     let isIdle: Bool             // Running but no containers
+    /// False when `docker stats` gave no answer (Docker Desktop hangs, or
+    /// the call is paused after a hang). Then the container numbers are
+    /// unknown: not idle, and no waste.
+    var statsKnown: Bool = true
 
-    var wasteMB: Int { max(vmMemoryMB - containerMemoryMB, 0) }
+    var wasteMB: Int { statsKnown ? max(vmMemoryMB - containerMemoryMB, 0) : 0 }
 
     var wasteFormatted: String {
         let mb = wasteMB
@@ -741,6 +745,7 @@ func getDockerStats() -> DockerStats? {
     // Step 2: Query docker stats for actual container memory usage
     var containerMemoryMB = 0
     var containerCount = 0
+    var statsKnown = false
 
     // When Docker Desktop hangs, `docker stats` never ends. On 21 Dec 2026
     // DevPulse had 129 of them open, one more every 15 s. So: a 5 s limit,
@@ -761,6 +766,7 @@ func getDockerStats() -> DockerStats? {
 
         if dockerProc.terminationStatus == 0,
            let dockerOutput = String(data: dockerData, encoding: .utf8) {
+            statsKnown = true
             for line in dockerOutput.components(separatedBy: "\n") {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.isEmpty else { continue }
@@ -781,7 +787,8 @@ func getDockerStats() -> DockerStats? {
         containerMemoryMB: containerMemoryMB,
         containerCount: containerCount,
         isRunning: true,
-        isIdle: containerCount == 0
+        isIdle: statsKnown && containerCount == 0,
+        statsKnown: statsKnown
     )
 }
 

@@ -43,7 +43,8 @@ extension CLI {
         if let d = currentDiskStatus() {
             let growth = diskGrowthFromTimeline(totalMB: d.totalMB)
             let level = DiskRules.effectiveLevel(freeMB: d.freeMB, totalMB: d.totalMB, usedGrowthMBPerHour: growth)
-            var text = "\(formatMB(d.freeMB)) free of \(formatMB(d.totalMB))."
+            var text = "\(formatMB(d.freeMB)) free of \(formatMB(d.totalMB))"
+            text += d.purgeableMB >= 1024 ? ", and \(formatMB(d.purgeableMB)) purgeable." : "."
             if let h = DiskRules.hoursUntilFull(freeMB: d.freeMB, usedGrowthMBPerHour: growth) {
                 text += String(format: " It falls %@ per hour: full in about %.0f hours.", formatMB(Int(growth ?? 0)), max(1, h))
             }

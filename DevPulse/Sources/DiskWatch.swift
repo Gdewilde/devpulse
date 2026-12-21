@@ -54,6 +54,9 @@ enum DiskRules {
 struct DiskStatus {
     let freeMB: Int
     let totalMB: Int
+    /// Space macOS can free on demand (local snapshots, caches). The levels
+    /// use only `freeMB`: on 20 Dec 2026 swap could not grow into it in time.
+    var purgeableMB: Int = 0
     var usedMB: Int { totalMB - freeMB }
 }
 
@@ -63,7 +66,10 @@ func currentDiskStatus() -> DiskStatus? {
         if let a = try? FileManager.default.attributesOfFileSystem(forPath: path),
            let free = (a[.systemFreeSize] as? NSNumber)?.int64Value,
            let total = (a[.systemSize] as? NSNumber)?.int64Value, total > 0 {
-            return DiskStatus(freeMB: Int(free / 1_048_576), totalMB: Int(total / 1_048_576))
+            let important = (try? URL(fileURLWithPath: path).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+                .volumeAvailableCapacityForImportantUsage ?? free
+            return DiskStatus(freeMB: Int(free / 1_048_576), totalMB: Int(total / 1_048_576),
+                              purgeableMB: max(0, Int((important - free) / 1_048_576)))
         }
     }
     return nil
@@ -234,6 +240,8 @@ final class DiskWatch {
     private var trend = MemoryTrend()
     private var snoozeUntil: Date = .distantPast
     private var lastLevel: DiskLevel = .ok
+    /// The level at the last prompt.
+    private var promptedLevel: DiskLevel = .ok
 
     private let interval: TimeInterval = 300
     private let snoozeAfterNo: TimeInterval = 2 * 3600
@@ -287,10 +295,13 @@ final class DiskWatch {
         }
         OffenderLog.shared.record(name: "Disk", kind: "diskLow", mb: s.freeMB)
 
-        // Ask at once when the level gets worse; otherwise wait for the snooze.
-        let worse = level > lastLevel
+        // Ask at once when the level is worse than at the last prompt;
+        // otherwise wait for the snooze. (Compared with the last check, a
+        // level that flips between OK and Low would skip each "Not Now".)
+        let worse = level > promptedLevel
         guard worse || now >= snoozeUntil, !UserPrompt.shared.isShowing else { return }
         snoozeUntil = now.addingTimeInterval(snoozeAfterTimeout)  // no stacked prompts while scanning
+        promptedLevel = level
 
         let wins = scanQuickWins()
         if runStandingClean(status: s, wins: wins) { return }
@@ -343,6 +354,9 @@ final class DiskWatch {
     private func ask(status s: DiskStatus, level: DiskLevel, growth: Double?, wins: [QuickWin]) {
         var lines: [String] = []
         lines.append("macOS needs free disk space to grow swap. When the disk is full, apps freeze and macOS asks you to quit them.")
+        if s.purgeableMB >= 1024 {
+            lines.append("macOS can also free \(formatMB(s.purgeableMB)) of purgeable space (local snapshots and caches), but not always in time for swap.")
+        }
         if let h = DiskRules.hoursUntilFull(freeMB: s.freeMB, usedGrowthMBPerHour: growth) {
             lines.append(String(format: "Free space falls about %@ per hour: the disk is full in about %.0f hours.", formatMB(Int(growth ?? 0)), max(1, h)))
             if let top = ChurnWatch.shared.topChangesLine() {
