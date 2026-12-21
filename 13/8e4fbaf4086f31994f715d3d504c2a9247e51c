@@ -1,0 +1,42 @@
+DevPulse/Sources/SessionLink.swift
+  s_667a566a444089::t_bc25b05ee7d18b 1-124
+  s_667a566a444089::t_37d7546a3576e1 125-133
+DevPulse/Sources/AgentJobs.swift
+  s_667a566a444089::t_6e1ce276a50a64 406-407,423-430,434-435
+DevPulse/Sources/CLI+Quarantine.swift
+  s_667a566a444089::t_a5efa67ba8d647 128-168
+DevPulse/Sources/CLI.swift
+  s_667a566a444089::t_5ffea4fec6ca00 17,64,845-846,893-911
+DevPulse/Sources/DevPulseApp.swift
+  s_667a566a444089::t_3ff5e42fdff2b0 875-877
+DevPulse/Sources/DiskWatch.swift
+  s_667a566a444089::t_94875f13701f75 98,145-155,256-262
+DevPulse/Sources/HeroSection.swift
+  s_667a566a444089::t_163ff04855586b 703-708,724,726
+DevPulse/Sources/OwnerPrune.swift
+  s_667a566a444089::t_9723e2ae18f47c 6-9,136-139
+DevPulse/Sources/PopoverView.swift
+  s_667a566a444089::t_a817ddb15e679e 2885
+DevPulse/Sources/PressurePlanner.swift
+  s_667a566a444089::t_dc9e22404933c7 78-80
+DevPulse/Tests/SessionLinkTests.swift
+  s_667a566a444089::t_ab9a6e61eda60c 1-58
+README.md
+  s_667a566a444089::t_60ae0b3e70d5a6 130,135,452
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "138e4fbaf4086f31994f715d3d504c2a9247e51c",
+  "prompts": {},
+  "sessions": {
+    "s_667a566a444089": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9f8163-9747-4478-94fa-72d8cb96012b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
