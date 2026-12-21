@@ -292,7 +292,9 @@ enum WorktreeScanner {
                         movedByThisRun: Bool = false) -> WorktreeVerdict {
         var f = WorktreeFacts()
         f.isMain = isMain || e.bare
-        f.leftAside = !movedByThisRun && WorktreeCleaner.asideMarker(e.path) != nil
+        f.leftAside = !movedByThisRun && WorktreeCleaner.asideMarker(e.path).map {
+            WorktreeCleaner.samePath(e.path, $0 + WorktreeCleaner.asideSuffix)
+        } ?? false
         f.locked = e.locked
         let fm = FileManager.default
         if !fm.fileExists(atPath: e.path) {
@@ -781,6 +783,9 @@ struct WorktreeRemoval {
     var freedMB = 0
 }
 
+/// The signal that came while a worktree was aside (see holdSignals).
+nonisolated(unsafe) var devpulsePendingSignal: Int32 = 0
+
 enum WorktreeCleaner {
     static let asideSuffix = ".devpulse-removing"
     static let markerName = "devpulse-aside"
@@ -796,11 +801,19 @@ enum WorktreeCleaner {
         return (try? String(contentsOfFile: file, encoding: .utf8))?.trimmingCharacters(in: .newlines)
     }
 
-    static func setMarker(_ path: String, original: String?) {
-        guard let admin = WorktreeScanner.gitDir(ofWorktree: path) else { return }
+    @discardableResult
+    static func setMarker(_ path: String, original: String?) -> Bool {
+        guard let admin = WorktreeScanner.gitDir(ofWorktree: path) else { return false }
         let file = admin + "/" + markerName
-        if let original { try? original.write(toFile: file, atomically: true, encoding: .utf8) }
-        else { try? FileManager.default.removeItem(atPath: file) }
+        if let original { return (try? original.write(toFile: file, atomically: true, encoding: .utf8)) != nil }
+        try? FileManager.default.removeItem(atPath: file)
+        return true
+    }
+
+    /// Tracked files missing from the folder: git started to delete it.
+    static func lostTrackedFiles(_ path: String) -> Bool {
+        let r = WorktreeScanner.git(["ls-files", "--deleted"], in: path)
+        return r.status != 0 || !r.out.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     static func lastLine(_ text: String) -> String {
@@ -839,22 +852,40 @@ enum WorktreeCleaner {
         if let err = move(aside, to: path, repo: repo, force: true) {
             // The marker stays: the next --clean moves it back.
             appendGuardrailLog("Worktree left aside: \(aside) (\(err))")
-            return "\(why). It could not move back (\(err)): it is at \(aside). Move it with: git -C \(repo) worktree move \(aside) \(path)"
+            return "\(why). It could not move back (\(err)): it is at \(aside). The next devpulse worktrees --clean moves it back, or: git -C \(repo) worktree move \(aside) \(path)"
         }
         setMarker(path, original: nil)
         return why
     }
 
-    /// Ignore SIGINT, SIGTERM and SIGHUP for a moment (the CLI); returns
-    /// the old handlers.
+    /// Only the CLI holds signals: handlers are process-wide, and the app
+    /// can run two cleans on different threads.
+    static var holdsSignals = false
+
+    /// Hold SIGINT, SIGTERM and SIGHUP while one worktree is aside. A
+    /// signal in that time is kept, and acts at the release.
     static func holdSignals() -> [Int32: sig_t?] {
+        guard holdsSignals else { return [:] }
         var old: [Int32: sig_t?] = [:]
-        for sig in [SIGINT, SIGTERM, SIGHUP] { old[sig] = signal(sig, SIG_IGN) }
+        for sig in [SIGINT, SIGTERM, SIGHUP] { old[sig] = signal(sig) { s in devpulsePendingSignal = s } }
         return old
     }
 
     static func releaseSignals(_ old: [Int32: sig_t?]) {
         for (sig, h) in old { signal(sig, h ?? SIG_DFL) }
+        if devpulsePendingSignal != 0 { raise(devpulsePendingSignal) }
+    }
+
+    /// One clean at a time, across the app and the CLI. Nil when another
+    /// clean runs.
+    static func takeCleanLock() -> Int32? {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("DevPulse")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let fd = open(dir.appendingPathComponent("worktree-clean.lock").path, O_CREAT | O_RDWR, 0o644)
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { close(fd); return nil }
+        return fd
     }
 
     /// Worktrees left at <path>.devpulse-removing by a run that was stopped
@@ -864,7 +895,14 @@ enum WorktreeCleaner {
         var notes: [String] = []
         for e in list {
             guard let original = asideMarker(e.path) else { continue }
-            if let err = move(e.path, to: original, repo: repo, force: true) {
+            // Act only on a worktree exactly where DevPulse put it. Back at
+            // its place, or moved on by the user: drop the marker only.
+            guard samePath(e.path, original + asideSuffix) else {
+                setMarker(e.path, original: nil)
+                continue
+            }
+            // No -f -f here: a lock now is the user's, not DevPulse's.
+            if let err = move(e.path, to: original, repo: repo, force: false) {
                 notes.append("\(e.path) was left aside by an earlier run and could not move back (\(err))")
             } else {
                 setMarker(original, original: nil)
@@ -884,6 +922,11 @@ enum WorktreeCleaner {
     /// started in it since the scan. Blocks.
     static func clean(_ report: WorktreeReport, progress: ((String) -> Void)? = nil) -> WorktreeRemoval {
         var result = WorktreeRemoval()
+        guard let lockFD = takeCleanLock() else {
+            result.failed = report.removable.map { ($0.path, "another worktree clean runs now") }
+            return result
+        }
+        defer { flock(lockFD, LOCK_UN); close(lockFD) }
         // The scan can be an hour old: check each worktree again, all the
         // checks, just before it goes.
         let byRepo = Dictionary(grouping: report.removable, by: \.repo)
@@ -916,8 +959,18 @@ enum WorktreeCleaner {
                 // Signals wait until the worktree is removed or back in place.
                 let held = WorktreeCleaner.holdSignals()
                 defer { WorktreeCleaner.releaseSignals(held) }
-                WorktreeCleaner.setMarker(item.path, original: item.path)
+                guard WorktreeCleaner.setMarker(item.path, original: item.path) else {
+                    result.failed.append((item.path, "could not write DevPulse's marker in its git folder"))
+                    continue
+                }
                 if let err = WorktreeCleaner.move(item.path, to: aside, repo: repo, force: false) {
+                    let fm = FileManager.default
+                    if fm.fileExists(atPath: aside) && !fm.fileExists(atPath: item.path) {
+                        // git moved it, then something failed: move it back.
+                        let text = WorktreeCleaner.moveBack(aside, to: item.path, repo: repo, why: "move aside failed: \(err)")
+                        result.failed.append((item.path, text))
+                        continue
+                    }
                     WorktreeCleaner.setMarker(item.path, original: nil)
                     result.failed.append((item.path, "not moved aside: \(err)"))
                     progress?("kept \(item.path): not moved aside: \(err)")
@@ -945,6 +998,12 @@ enum WorktreeCleaner {
                     // git 2.39 deletes its own data even when the folder
                     // delete fails: the rest of the folder stays, orphaned.
                     result.failed.append((item.path, "git deleted part of the folder, then stopped: look at \(aside) by hand"))
+                    appendGuardrailLog("Worktree removal stopped half way: \(aside)")
+                    progress?("half removed \(item.path)")
+                } else if WorktreeCleaner.lostTrackedFiles(aside) {
+                    // git stopped half way (a timeout): files are gone. Do not
+                    // move a broken checkout back as if it were kept.
+                    result.failed.append((item.path, "git stopped half way (\(WorktreeCleaner.lastLine(r.err))): look at \(aside) by hand"))
                     appendGuardrailLog("Worktree removal stopped half way: \(aside)")
                     progress?("half removed \(item.path)")
                 } else {

@@ -11,6 +11,7 @@ extension CLI {
     static func runWorktrees(flags: [String], json: Bool) -> Int32 {
         // Line-buffered: output stays when the run is stopped.
         setvbuf(stdout, nil, _IOLBF, 0)
+        WorktreeCleaner.holdsSignals = true
         let clean = flags.contains("--clean")
         let showAll = flags.contains("--all")
         let thin = flags.contains("--thin-snapshots")
