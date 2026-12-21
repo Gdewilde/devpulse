@@ -94,6 +94,7 @@ struct QuickWin {
     enum Kind: String {
         case packageCaches, dockerBuildCache, staleDerivedData
         case staleNodeModules, gitWorktrees, localSnapshots, downloads
+        case personalFiles, leftoverFolders, staleTmp, toolDownloads, oldNodeVersions, trash
     }
 
     let kind: Kind
@@ -107,10 +108,16 @@ struct QuickWin {
     let paths: [String]
     /// For `.gitWorktrees`: the worktrees that can go.
     var worktrees: WorktreeReport? = nil
+    /// The files and folders behind the win, largest first, for wins that
+    /// are recommendations to check one by one.
+    var items: [DiskFind] = []
 
     var line: String {
         let size = sizeMB.map { ": " + formatMB($0) } ?? ""
-        return "• \(title)\(size). \(detail)"
+        var s = "• \(title)\(size). \(detail)"
+        for i in items.prefix(3) { s += "\n    \(formatMB(i.sizeMB))  \(i.name) (\(i.note))" }
+        if items.count > 3 { s += "\n    and \(items.count - 3) more: devpulse disk" }
+        return s
     }
 }
 
@@ -167,17 +174,55 @@ func scanQuickWins() -> [QuickWin] {
     let snapshots = localSnapshotCount()
     if snapshots > 0 {
         wins.append(QuickWin(kind: .localSnapshots, title: "\(snapshots) Time Machine local snapshot\(snapshots == 1 ? "" : "s")", sizeMB: nil,
-                             detail: "They keep deleted files on the disk, so a cleanup frees no space at first. macOS thins them by itself. To free the space now: tmutil thinlocalsnapshots / 999999999999 4",
+                             detail: "They keep deleted files on the disk, so a cleanup frees no space at first. macOS thins them by itself. To free the space now: tmutil thinlocalsnapshots / 999999999999 4. If thinning keeps most of them, delete them with: tmutil deletelocalsnapshots /",
                              safe: false, paths: []))
     }
 
+    wins.append(contentsOf: scanFindWins(home: home))
+
+    // The folder total only when the file scan found little there.
     let downloadsMB = directorySizeMB("\(home)/Downloads")
-    if downloadsMB >= 20 * 1024 {
+    let listedInDownloads = wins.first { $0.kind == .personalFiles }?.items
+        .filter { $0.path.hasPrefix("\(home)/Downloads/") }.reduce(0) { $0 + $1.sizeMB } ?? 0
+    if downloadsMB - listedInDownloads >= 20 * 1024 {
         wins.append(QuickWin(kind: .downloads, title: "Downloads folder", sizeMB: downloadsMB,
                              detail: "Check it by hand: sort by size in Finder.", safe: false, paths: []))
     }
 
     return wins.sorted { ($0.safe ? 1 : 0, $0.sizeMB ?? 0) > ($1.safe ? 1 : 0, $1.sizeMB ?? 0) }
+}
+
+/// The recommendations from DiskFinds as quick wins. None is safe: each one
+/// needs a look or a command, and DevPulse deletes none of them.
+func scanFindWins(home: String = NSHomeDirectory(), now: Date = Date()) -> [QuickWin] {
+    var wins: [QuickWin] = []
+    func add(_ kind: QuickWin.Kind, _ items: [DiskFind], minMB: Int, title: (Int) -> String, detail: String) {
+        let mb = items.reduce(0) { $0 + $1.sizeMB }
+        guard mb >= minMB else { return }
+        wins.append(QuickWin(kind: kind, title: title(items.count), sizeMB: mb, detail: detail,
+                             safe: false, paths: items.map(\.path), items: items))
+    }
+    add(.leftoverFolders, scanLeftoverFolders(root: "\(home)/Apps", now: now), minMB: 1024,
+        title: { "\($0) folder\($0 == 1 ? "" : "s") in ~/Apps with no git and no project file" },
+        detail: "Often what a removed worktree left behind (render caches, reports), not changed in 2 days. Check each one, then move it to the Trash.")
+    add(.personalFiles, scanPersonalFiles(home: home, now: now), minMB: 1024,
+        title: { "\($0) large old file\($0 == 1 ? "" : "s") on the Desktop and in Downloads" },
+        detail: "Recordings, videos, installers, archives and downloads that did not finish. Check each one, then move it to the Trash.")
+    add(.staleTmp, scanStaleTmp(now: now), minMB: 1024,
+        title: { "\($0) folder\($0 == 1 ? "" : "s") in /private/tmp not changed in 2 days" },
+        detail: "macOS empties /private/tmp when the Mac restarts. To free the space now, delete the ones no job uses.")
+    add(.toolDownloads, scanToolDownloads(home: home), minMB: 1024,
+        title: { _ in "Browsers downloaded by test tools" },
+        detail: "They download again with the command next to each one.")
+    add(.oldNodeVersions, scanOldNodeVersions(home: home), minMB: 500,
+        title: { "\($0) old Node version\($0 == 1 ? "" : "s") in nvm" },
+        detail: "DevPulse keeps the default and the newest of each major version. Remove the others with the command next to each one.")
+    let trashMB = directorySizeMB("\(home)/.Trash")
+    if trashMB >= 1024 {
+        wins.append(QuickWin(kind: .trash, title: "Trash", sizeMB: trashMB,
+                             detail: "Files in the Trash still take the space. Empty the Trash in Finder.", safe: false, paths: []))
+    }
+    return wins
 }
 
 /// Delete the safe quick wins. Blocks: call off main.
