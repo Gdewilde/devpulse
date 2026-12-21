@@ -1,0 +1,40 @@
+DevPulse/Sources/MemoryGuardrail.swift
+  s_9fdbaa527b350b::t_1161cc294e3c75 558-563
+DevPulse/Sources/PopoverView.swift
+  s_9fdbaa527b350b::t_ff4bc44996bcf7 680-682
+  s_9fdbaa527b350b::t_1161cc294e3c75 670,685
+DevPulse/Sources/DiskWatch.swift
+  s_9fdbaa527b350b::t_ca1334f2c27685 245,293-300,440-442
+DevPulse/Sources/TopProcesses.swift
+  s_9fdbaa527b350b::t_1161cc294e3c75 683-684,686-688,757-760,770,796-797,1168-1176
+DevPulse/Sources/CLI+Doctor.swift
+  s_9fdbaa527b350b::t_1161cc294e3c75 135-137
+DevPulse/Sources/WorktreeCleanup.swift
+  s_9fdbaa527b350b::t_97e5e0baabb788 379-382
+  s_9fdbaa527b350b::t_98aa72d3c37367 23-26,35-39,71,85,207,214,237,245,255-256,258-265,313-317,319,322-325,328-334,336,341-343,347,349-351,355,360-378,383-402,460
+  s_9fdbaa527b350b::t_a4e25ca02d42fd 320-321,335,352-354
+DevPulse/Sources/DevPulseApp.swift
+  s_9fdbaa527b350b::t_1161cc294e3c75 81,174,179-180,182
+DevPulse/Sources/StandingRules.swift
+  s_9fdbaa527b350b::t_1161cc294e3c75 201-211
+DevPulse/Tests/WorktreeCleanupTests.swift
+  s_9fdbaa527b350b::t_97e5e0baabb788 107-109,114-135,227-270
+  s_9fdbaa527b350b::t_a4e25ca02d42fd 169-171
+  s_9fdbaa527b350b::t_0616bb12e9538f 271
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "614d3ad3b435032a278da9f0b261ad99170597ff",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
