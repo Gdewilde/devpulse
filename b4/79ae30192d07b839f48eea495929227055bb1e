@@ -1,0 +1,44 @@
+DevPulse/Sources/ReplayKitWatch.swift
+  s_667a566a444089::t_788471676de707 1-85
+DevPulse/Sources/Duplicates.swift
+  s_667a566a444089::t_1636c0beb1768a 1-230,235-236
+  s_667a566a444089::t_f4d22c881c5e5c 231-234,237-257
+DevPulse/Sources/AgentData.swift
+  s_667a566a444089::t_a43a8459fd9a47 24-25,75-103
+DevPulse/Sources/CLI+Doctor.swift
+  s_667a566a444089::t_3c2a5125467b89 117-126
+DevPulse/Sources/CLI+Dupes.swift
+  s_667a566a444089::t_64f1c14e2ec317 1-76
+DevPulse/Sources/CLI+Quarantine.swift
+  s_667a566a444089::t_0e417607364109 99-105,108-109,124-127,136-141
+DevPulse/Sources/CLI.swift
+  s_667a566a444089::t_577a914ceaf446 17,65,841,846-849
+DevPulse/Sources/MemoryGuardrail.swift
+  s_667a566a444089::t_f70a9b8325b740 438
+DevPulse/Sources/OffenderLog.swift
+  s_667a566a444089::t_6fd25ee9ada831 64
+DevPulse/Sources/SessionLink.swift
+  s_667a566a444089::t_5b2928e6d3401c 134-198
+DevPulse/Tests/DuplicatesTests.swift
+  s_667a566a444089::t_c34a5ec2371107 1-153
+README.md
+  s_667a566a444089::t_9584d19d9f87e5 136-138,456-457
+build.sh
+  s_667a566a444089::t_a825a5f91ee936 114-116
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b479ae30192d07b839f48eea495929227055bb1e",
+  "prompts": {},
+  "sessions": {
+    "s_667a566a444089": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5a9f8163-9747-4478-94fa-72d8cb96012b",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
