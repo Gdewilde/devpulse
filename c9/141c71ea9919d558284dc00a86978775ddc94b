@@ -1,0 +1,28 @@
+DevPulse/Sources/CLI+Churn.swift
+  s_9fdbaa527b350b::t_8b153db6535e47 31-33,56-71
+  s_9fdbaa527b350b::t_14c866c5825650 72-73
+DevPulse/Sources/CLI+Doctor.swift
+  s_9fdbaa527b350b::t_8b153db6535e47 57-62
+DevPulse/Sources/DiskWatch.swift
+  s_9fdbaa527b350b::t_8b153db6535e47 362-364
+DevPulse/Sources/ChurnWatch.swift
+  s_9fdbaa527b350b::t_8b153db6535e47 21-26,34-45,116-147,160-164,179-180,184,255-258,262-336
+DevPulse/Tests/ChurnWatchTests.swift
+  s_9fdbaa527b350b::t_47a1554310cdf5 56-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c9141c71ea9919d558284dc00a86978775ddc94b",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
