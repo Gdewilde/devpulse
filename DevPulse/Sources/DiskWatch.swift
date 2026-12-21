@@ -291,6 +291,7 @@ final class DiskWatch {
     weak var appState: AppState?
     private let queue = DispatchQueue(label: "devpulse.disk", qos: .utility)
     private var timer: Timer?
+    private var quarantineTimer: Timer?
     private var trend = MemoryTrend()
     private var snoozeUntil: Date = .distantPast
     private var lastLevel: DiskLevel = .ok
@@ -308,11 +309,18 @@ final class DiskWatch {
             self?.queue.async { self?.check() }
         }
         queue.async { [weak self] in self?.check() }
+        // The quarantine keeps items for 7 days. Check twice a day.
+        quarantineTimer = Timer.scheduledTimer(withTimeInterval: 12 * 3600, repeats: true) { [weak self] _ in
+            self?.queue.async { Quarantine.purge() }
+        }
+        queue.async { Quarantine.purge() }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
+        quarantineTimer?.invalidate()
+        quarantineTimer = nil
     }
 
     /// Fill the trend from the timeline, so that a restart of DevPulse does
