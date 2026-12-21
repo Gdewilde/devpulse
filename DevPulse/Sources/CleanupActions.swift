@@ -302,7 +302,9 @@ struct QuickCleanResult {
     }
 }
 
-func runQuickClean(killZombies: Bool = true) -> QuickCleanResult {
+/// `approvedZombiePids`, when given, limits the zombie kill to the pids the
+/// user saw and approved: a zombie that appeared after the prompt is spared.
+func runQuickClean(killZombies: Bool = false, approvedZombiePids: Set<Int32>? = nil) -> QuickCleanResult {
     let beforeStats = MemoryStats.current()
     let beforeMB = Int(beforeStats.usedGB * 1024)
 
@@ -325,13 +327,14 @@ func runQuickClean(killZombies: Bool = true) -> QuickCleanResult {
 
     // 4. Kill zombie processes
     if killZombies {
-        let zombies = getZombieProcesses()
+        let zombies = getZombieProcesses().filter { z in
+            guard let approved = approvedZombiePids else { return true }
+            return !Set(z.pids).isDisjoint(with: approved)
+        }
         if !zombies.isEmpty {
-            let allPids = zombies.flatMap(\.pids)
+            let allPids = zombies.flatMap(\.pids).filter { approvedZombiePids?.contains($0) ?? true }
             let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
-            for pid in allPids { kill(pid, SIGTERM) }
-            Thread.sleep(forTimeInterval: 2)
-            for pid in allPids { kill(pid, SIGKILL) }
+            terminateThenKill(allPids)
             results.append(CleanupResult(
                 action: "Zombies",
                 freedMB: totalMB,
