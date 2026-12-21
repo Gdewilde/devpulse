@@ -130,9 +130,15 @@ final class StandingRules {
         loadedDate = fileDate
     }
 
+    /// The thread lock, and a file lock that the app and the CLI share:
+    /// no write of one process can fall between the read and the save of
+    /// the other.
     private func locked<T>(_ body: () -> T) -> T {
         lock.lock()
         defer { lock.unlock() }
+        let fd = open(url.path + ".lock", O_CREAT | O_RDWR, 0o644)
+        if fd >= 0 { flock(fd, LOCK_EX) }
+        defer { if fd >= 0 { flock(fd, LOCK_UN); close(fd) } }
         reloadIfChanged()
         return body()
     }
