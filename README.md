@@ -100,6 +100,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Tiered protection: system processes are *never* killed; editors and terminals (Code, Cursor, Xcode, Ghostty, iTerm…) are killed only as a **last resort** when one of them is itself the runaway and nothing safer would help — because a full freeze loses that work too
 - User allowlist for apps that must never be touched, even as a last resort
 - **Pause before kill** _(v1.8)_: when the heaviest offender is an agent job, it is paused (SIGSTOP), not killed — on by default once the guardrail is armed. Optionally pause instead of kill for every process group
+- **Agent sessions one by one** _(v1.8)_: at critical pressure the guardrail never offers to end all Claude Code sessions at once. It offers only idle sessions, by folder and size: no transcript write in the last 10 minutes and under 5% CPU. It picks the largest first, at most 5, only enough to free the needed memory, and at least one session always keeps running. A session whose idle time is unknown (Codex and other agent CLIs) counts as working and is never offered
 - Warnings name the heaviest agent job and the session that started it
 - Status banner in the popover (shown under pressure) reveals whether auto-kill is armed and the likely target; one tap to its settings
 
