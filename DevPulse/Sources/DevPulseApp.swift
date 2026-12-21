@@ -623,6 +623,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
         case .restartDockerVM:
+            guard UserPrompt.confirm(
+                title: "Restart Docker Desktop?",
+                message: "DevPulse asks Docker Desktop to quit. If it does not quit in 60 seconds, DevPulse stops its processes. Then it starts Docker Desktop again. Running containers stop.",
+                action: "Restart Docker Desktop"
+            ) else { return }
             restartDockerVM { [weak self] success, message in
                 if success { self?.refreshData() }
             }
