@@ -872,9 +872,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.refreshData() }
             }
 
+        case .showAgentSession(let s):
+            SessionLink.show(s)
+
         case .cleanArtifacts(let artifacts):
+            let text = devArtifactCleanText(artifacts)
+            guard UserPrompt.confirm(title: text.title, message: text.message, action: "Delete") else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                _ = cleanDevArtifacts(artifacts)
+                let busy = WorktreeScanner.processWorkingFolders() ?? []
+                _ = cleanDevArtifacts(devArtifactsNotInUse(artifacts, workingFolders: busy))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
             }
 

@@ -2882,6 +2882,7 @@ struct RoutingPostureRow: View {
 // MARK: - Actions Enum
 
 enum AppAction {
+    case showAgentSession(PressurePlanner.AgentSessionUsage)
     case quit(ProcessInfo_Memory)
     case forceQuit(ProcessInfo_Memory)
     case killPids([Int32], label: String)

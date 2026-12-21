@@ -700,7 +700,12 @@ struct SessionRows: View {
                 .font(.system(size: 11.5))
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .help(s.name == nil ? folder : "\(s.name!), in \(folder)")
+                .help((s.name == nil ? folder : "\(s.name!), in \(folder)") + (s.orcaHandle != nil ? ". Click to show it in Orca" : ". Click to show its app"))
+            if s.orcaHandle != nil {
+                Text("Orca")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
             if s.kind != "claude" {
                 Text(PressurePlanner.agentTitle(s.kind))
                     .font(.system(size: 10.5))
@@ -716,7 +721,9 @@ struct SessionRows: View {
                 .frame(width: 52, alignment: .trailing)
         }
         .contentShape(Rectangle())
+        .onTapGesture { onAction(.showAgentSession(s)) }
         .contextMenu {
+            Button(s.orcaHandle != nil ? "Show in Orca" : "Show") { onAction(.showAgentSession(s)) }
             Button("End \(AgentRoom.title(s))…") {
                 onAction(.endAgentSessions([s], idleOnly: false))
             }

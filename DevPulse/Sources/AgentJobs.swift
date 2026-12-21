@@ -403,6 +403,8 @@ func getAgentSessionUsage(rows: [PSRow]? = nil, now: Date = Date()) -> [Pressure
         }
         return false
     }
+    // Read Orca's terminals only when an agent runs (it starts a process).
+    var orca: [OrcaTerminal]?
     return rows.compactMap { r -> PressurePlanner.AgentSessionUsage? in
         guard r.uid == uid, r.pid != getpid(), let k = kind(r), !hasAgentAncestor(r) else { return nil }
         let tree = [r.pid] + AgentJobAttribution.descendants(of: r.pid, rows: rows)
@@ -418,10 +420,19 @@ func getAgentSessionUsage(rows: [PSRow]? = nil, now: Date = Date()) -> [Pressure
         } else if k == "claude", let cwd, let last = newestClaudeTranscript(cwd: cwd) {
             idle = max(0, Int(now.timeIntervalSince(last)))
         }
+        if orca == nil { orca = SessionLink.orcaTerminals(now: now) }
+        let term = cwd.flatMap { OrcaRules.match(cwd: $0, in: orca ?? []) }
+        // No status of its own: the terminal's last output is the better
+        // idle time (a session in Orca prints while it works).
+        if record == nil, let last = term?.lastOutputAt {
+            let orcaIdle = max(0, Int(now.timeIntervalSince(last)))
+            idle = idle.map { min($0, orcaIdle) } ?? orcaIdle
+        }
         return .init(pid: r.pid, kind: k, label: label, pids: tree,
                      memoryMB: treeRows.reduce(0) { $0 + $1.rssMB },
                      cpuPercent: treeRows.reduce(0) { $0 + $1.cpuPercent },
-                     idleSec: idle, name: record?.name, status: record?.status)
+                     idleSec: idle, name: record?.name ?? term.flatMap { $0.title.isEmpty ? nil : $0.title },
+                     status: record?.status, orcaHandle: term?.handle, orcaTitle: term?.title)
     }
 }
 
