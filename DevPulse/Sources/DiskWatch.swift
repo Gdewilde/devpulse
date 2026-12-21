@@ -139,7 +139,7 @@ func scanQuickWins() -> [QuickWin] {
                              safe: false, paths: staleNM.map(\.path)))
     }
 
-    let wt = WorktreeScanner.scan(root: "\(home)/Apps")
+    let wt = WorktreeScanner.cached(maxAge: 3600)
     if wt.removableMB >= 500 {
         let byRepo = Dictionary(grouping: wt.removable, by: { ($0.repo as NSString).lastPathComponent })
             .map { ($0.key, $0.value.count) }.sorted { $0.1 > $1.1 }
@@ -272,6 +272,7 @@ final class DiskWatch {
         let growth = trend.growthMBPerHour("disk", window: 6 * 3600, now: t)
         let level = DiskRules.effectiveLevel(freeMB: s.freeMB, totalMB: s.totalMB, usedGrowthMBPerHour: growth)
 
+        publishWatchItems(now: now)
         let hours = DiskRules.hoursUntilFull(freeMB: s.freeMB, usedGrowthMBPerHour: growth)
         DispatchQueue.main.async { [weak self] in
             self?.appState?.diskFreeMB = s.freeMB
@@ -294,6 +295,33 @@ final class DiskWatch {
         let wins = scanQuickWins()
         if runStandingClean(status: s, wins: wins) { return }
         ask(status: s, level: level, growth: growth, wins: wins)
+    }
+
+    /// The first worktree scan runs 2 minutes after start, then every 6 hours.
+    private lazy var lastWorktreeScan = Date().addingTimeInterval(-worktreeScanInterval + 120)
+    private let worktreeScanInterval: TimeInterval = 6 * 3600
+
+    /// Worktrees that can go, and the folder with the most file changes in
+    /// the last hour, for the popover. Runs on `queue`.
+    private func publishWatchItems(now: Date) {
+        if let top = ChurnRules.top(ChurnWatch.shared.snapshot().filter { $0.start >= ChurnRules.hourStart(now.addingTimeInterval(-3600)) }, limit: 1).first {
+            let item = ChurnTop(group: top.group, count: top.count, kind: ChurnRules.describe(top.group))
+            DispatchQueue.main.async { [weak self] in self?.appState?.topChurn = item }
+        }
+        guard now.timeIntervalSince(lastWorktreeScan) >= worktreeScanInterval else { return }
+        lastWorktreeScan = now
+        let r = WorktreeScanner.cached(maxAge: 600)
+        let summary = WorktreeSummary(removable: r.removable.count, mb: r.removableMB,
+                                      total: r.items.filter { !$0.verdict.isMain }.count, scannedAt: Date())
+        DispatchQueue.main.async { [weak self] in self?.appState?.worktreeSummary = summary }
+    }
+
+    /// Scan the worktrees again now, for the popover. Runs on `queue`.
+    func rescanWorktrees() {
+        queue.async { [weak self] in
+            self?.lastWorktreeScan = .distantPast
+            self?.publishWatchItems(now: Date())
+        }
     }
 
     /// Clean the safe items without a prompt when the user made a rule.

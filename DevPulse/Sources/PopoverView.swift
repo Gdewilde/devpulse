@@ -66,6 +66,11 @@ struct PopoverView: View {
                     PortSection(state: state, onAction: onAction)
                 }
 
+                if DiskWatchSection.isVisible(state) {
+                    Divider().padding(.horizontal, 16)
+                    DiskWatchSection(state: state, onAction: onAction)
+                }
+
                 if let artifacts = state.devArtifactScan, artifacts.totalMB >= 100 {
                     Divider().padding(.horizontal, 16)
                     DevArtifactSection(state: state, onAction: onAction)
@@ -2938,6 +2943,9 @@ enum AppAction {
     case killPort(Int32, label: String)
     case cleanArtifacts([DevArtifact])
     case debugWeeklySummary
+    /// Remove the git worktrees that can go (after a confirm).
+    case removeWorktrees
+    case showChurn
     case quitApp
 }
 
@@ -2946,4 +2954,61 @@ enum AppAction {
 private func fmt(_ gb: Double) -> String { String(format: "%.1f GB", gb) }
 private func fmtMB(_ mb: Int) -> String {
     mb >= 1024 ? String(format: "%.1f GB", Double(mb) / 1024) : "\(mb) MB"
+}
+
+// MARK: - Disk watch: worktrees and file changes
+
+struct DiskWatchSection: View {
+    @ObservedObject var state: AppState
+    var onAction: (AppAction) -> Void
+
+    /// Shown when worktrees can go, or when one folder changes a lot.
+    static func isVisible(_ state: AppState) -> Bool {
+        (state.worktreeSummary?.removable ?? 0) > 0 || (state.topChurn?.count ?? 0) >= 1000
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            SectionLabel("Disk Watch")
+            if let w = state.worktreeSummary, w.removable > 0 {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.triangle.branch")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("\(w.removable) of \(w.total) worktrees can go")
+                            .font(.system(size: 11))
+                        Text("Merged or idle, all work in commits · \(formatMB(w.mb))")
+                            .font(.system(size: 9)).foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    Button("Remove…") { onAction(.removeWorktrees) }
+                        .controlSize(.small)
+                }
+            }
+            if let c = state.topChurn, c.count >= 1000 {
+                Button { onAction(.showChurn) } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "waveform.path.ecg")
+                            .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Most file changes: \(shortPath(c.group))")
+                                .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                            Text("\(c.count) changes in the last hour\(c.kind.map { " · \($0)" } ?? "")")
+                                .font(.system(size: 9)).foregroundStyle(.tertiary)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("fseventsd records each file change. Copy the command that shows more: devpulse churn")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func shortPath(_ group: String) -> String {
+        group.hasPrefix("~/Apps/") ? String(group.dropFirst(7)) : group
+    }
 }
