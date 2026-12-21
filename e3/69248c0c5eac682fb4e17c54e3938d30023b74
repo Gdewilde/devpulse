@@ -1,0 +1,28 @@
+DevPulse/Tests/WorktreeCleanupTests.swift
+  s_9fdbaa527b350b::t_914d47e2db1725 363-364
+  s_9fdbaa527b350b::t_944380d32b666d 306-362,365-374
+DevPulse/Sources/CLI+Worktrees.swift
+  s_9fdbaa527b350b::t_3ccb7f7b31e81c 30,53
+  s_9fdbaa527b350b::t_504277a5816ed3 109-115
+DevPulse/Sources/DiskWatch.swift
+  s_9fdbaa527b350b::t_504277a5816ed3 210
+  s_9fdbaa527b350b::t_522b6fe21e697e 211
+DevPulse/Sources/WorktreeCleanup.swift
+  s_9fdbaa527b350b::t_504277a5816ed3 48-57,91-93,111,113,127-130,239,281-283,316-318,320,349-395,399-402,423-426,429-430,474-484,486-487,492-496,513,587,591-594,616-619,641-644,654,676-681,695
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e369248c0c5eac682fb4e17c54e3938d30023b74",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
