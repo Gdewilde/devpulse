@@ -198,7 +198,7 @@ struct HeaderSection: View {
     }
 
     private var guardDetail: String? {
-        if let event = state.lastGuardrailEvent { return event }
+        if let event = state.lastGuardrailEvent { return Self.shortEvent(event) }
         if !prefs.memoryGuardrailEnabled { return "Tap to enable swap-death protection" }
         if prefs.guardrailAutoKill, prefs.guardrailPauseAgentJobs,
            let job = state.agentJobs.allJobs.filter({ $0.rssMB >= 1024 && !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
@@ -208,6 +208,15 @@ struct HeaderSection: View {
             return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
         }
         return "Tap to let DevPulse offer help at critical pressure"
+    }
+
+    /// Makes a guardrail message fit in two lines: drops the agent details in
+    /// parentheses ("(codex · review)") and the "node " prefix of a job label.
+    static func shortEvent(_ text: String) -> String {
+        var t = text.replacingOccurrences(of: #"\s*\([^()]*·[^()]*\)"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"^(Paused|Killed|Stopped) node "#, with: "$1 ", options: .regularExpression)
+        t = t.replacingOccurrences(of: " — critical pressure", with: " at critical pressure")
+        return t
     }
 
     private var pctColor: Color {
