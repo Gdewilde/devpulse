@@ -8,9 +8,11 @@ import Foundation
 // agent works in its worktree, so DevPulse matches a session to an Orca
 // terminal by its folder, when exactly one terminal has that folder.
 // `orca terminal switch --terminal <handle>` then shows that terminal.
-// Outside Orca, DevPulse brings forward the app that started the session
-// (Ghostty, Terminal, iTerm, VS Code…): no terminal app here lets another
-// app pick a tab.
+// In Ghostty (1.3 and later), AppleScript lists each terminal with its
+// title and folder and can focus one. Claude Code puts its session name in
+// the title, so DevPulse matches by name, and by folder when two titles are
+// the same. Elsewhere (Terminal, iTerm, VS Code…) DevPulse brings forward
+// the app that started the session.
 
 struct OrcaTerminal: Equatable {
     let handle: String
@@ -59,7 +61,71 @@ enum OrcaRules {
     }
 }
 
+struct GhosttyTerminal: Equatable {
+    let id: String
+    let cwd: String
+    let title: String
+}
+
+enum GhosttyRules {
+    static let bundleID = "com.mitchellh.ghostty"
+
+    /// Lists every terminal as "id<TAB>folder<TAB>title" lines.
+    static let listScript = """
+    tell application "Ghostty"
+    set out to ""
+    repeat with t in terminals
+    set out to out & (id of t) & tab & (working directory of t) & tab & (name of t) & linefeed
+    end repeat
+    return out
+    end tell
+    """
+
+    static func parse(_ out: String) -> [GhosttyTerminal] {
+        out.split(separator: "\n").compactMap { line in
+            let f = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+            guard f.count == 3, validID(f[0]) else { return nil }
+            return GhosttyTerminal(id: f[0], cwd: f[1], title: f[2])
+        }
+    }
+
+    /// Claude Code puts a status sign before the session name in the title:
+    /// ✳ when idle, ◐ ◓ ◑ ◒ or braille signs while it works.
+    static func cleanTitle(_ t: String) -> String {
+        String(t.drop { c in
+            c.isWhitespace || c.unicodeScalars.allSatisfy {
+                (0x2800...0x28FF).contains($0.value) || (0x25D0...0x25D3).contains($0.value) || "✳·*".unicodeScalars.contains($0)
+            }
+        })
+    }
+
+    /// The one terminal of the session: its title is the session name; when
+    /// several have that title, the one in the session folder. Nil when none
+    /// or still more than one: a wrong tab is worse than none.
+    static func match(name: String, cwd: String?, in terminals: [GhosttyTerminal]) -> GhosttyTerminal? {
+        let want = cleanTitle(name)
+        guard !want.isEmpty else { return nil }
+        var hits = terminals.filter { cleanTitle($0.title) == want }
+        if hits.count > 1, let cwd {
+            let norm = { (p: String) in (p.hasSuffix("/") ? String(p.dropLast()) : p).lowercased() }
+            hits = hits.filter { norm($0.cwd) == norm(cwd) }
+        }
+        return hits.count == 1 ? hits[0] : nil
+    }
+
+    /// Ghostty's terminal IDs are UUIDs. Only these go into a script.
+    static func validID(_ id: String) -> Bool {
+        !id.isEmpty && id.count <= 64 && id.allSatisfy { $0.isHexDigit || $0 == "-" }
+    }
+}
+
 enum SessionLink {
+    /// Ghostty's terminals. Read only when a session is shown, so macOS asks
+    /// for the Automation permission at a click, not at a random refresh.
+    static func ghosttyTerminals() -> [GhosttyTerminal] {
+        GhosttyRules.parse(runToolLimited("/usr/bin/osascript", ["-e", GhosttyRules.listScript], seconds: 5))
+    }
+
     static let orcaPaths = ["/usr/local/bin/orca", "/opt/homebrew/bin/orca", NSHomeDirectory() + "/.local/bin/orca"]
 
     private static let lock = NSLock()
@@ -95,6 +161,13 @@ enum SessionLink {
             return "Orca terminal \(s.orcaTitle ?? h)"
         }
         if let app = hostApp(of: s.pid) {
+            if app.bundleIdentifier == GhosttyRules.bundleID, let name = s.name,
+               let t = GhosttyRules.match(name: name, cwd: s.cwd, in: ghosttyTerminals()) {
+                _ = runToolLimited("/usr/bin/osascript",
+                                   ["-e", "tell application \"Ghostty\" to focus (terminal id \"\(t.id)\")"], seconds: 5)
+                app.activate()
+                return "Ghostty tab \(GhosttyRules.cleanTitle(t.title))"
+            }
             app.activate()
             return app.localizedName ?? "its app"
         }
