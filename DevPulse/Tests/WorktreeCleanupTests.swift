@@ -419,4 +419,78 @@ final class WorktreeCleanupTests: XCTestCase {
         f.operationInProgress = "a rebase"
         XCTAssertEqual(WorktreeRules.verdict(f, now: now), .keep("a rebase in progress"))
     }
+
+    func testLsofEscapes() {
+        XCTAssertEqual(WorktreeScanner.unescapeLsof("/a\\nb"), "/a\nb")
+        XCTAssertEqual(WorktreeScanner.unescapeLsof("/a\\tb\\\\c"), "/a\tb\\c")
+        XCTAssertEqual(WorktreeScanner.unescapeLsof("/plain path"), "/plain path")
+    }
+
+    func testRealCasePathDoesNotBlockOnAFifo() throws {
+        let p = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).path
+        XCTAssertEqual(mkfifo(p, 0o600), 0)
+        defer { unlink(p) }
+        XCTAssertNil(WorktreeScanner.realCasePath(p))
+        XCTAssertFalse(WorktreeScanner.hasMountInside(p))
+    }
+
+    /// Third adversarial round, end to end: files in an empty submodule
+    /// folder, a main folder that is a symlink into the worktree, and a
+    /// clean that moves the worktree aside first.
+    func testThirdAdversarialRound() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: root) }
+        let main = root.appendingPathComponent("repo").path
+        try fm.createDirectory(atPath: main, withIntermediateDirectories: true)
+        func git(_ args: String..., in dir: String) {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            p.arguments = ["-C", dir, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "gc.auto=0", "-c", "maintenance.auto=false"] + args
+            var env = ProcessInfo.processInfo.environment
+            env["GIT_AUTHOR_DATE"] = "2026-01-01T10:00:00"; env["GIT_COMMITTER_DATE"] = "2026-01-01T10:00:00"
+            p.environment = env
+            p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
+            try? p.run(); p.waitUntilExit()
+        }
+        git("init", "-q", "-b", "main", in: main)
+        try "*.db\n".write(toFile: main + "/.gitignore", atomically: true, encoding: .utf8)
+        try fm.createDirectory(atPath: main + "/var", withIntermediateDirectories: true)
+        try "".write(toFile: main + "/var/.keep", atomically: true, encoding: .utf8)
+        git("add", ".", in: main)
+        // A gitlink at libs/sub, with no submodule set up.
+        git("update-index", "--add", "--cacheinfo", "160000,1111111111111111111111111111111111111111,libs/sub", in: main)
+        git("commit", "-qm", "base", in: main)
+
+        let sub = root.appendingPathComponent("wt-sub").path
+        git("worktree", "add", "-q", sub, "-b", "wt-sub", in: main)
+        try fm.createDirectory(atPath: sub + "/libs/sub", withIntermediateDirectories: true)
+        XCTAssertFalse(WorktreeScanner.hasFilesInSubmoduleFolder(sub), "an empty submodule folder is fine")
+        try "notes".write(toFile: sub + "/libs/sub/notes.md", atomically: true, encoding: .utf8)
+        XCTAssertTrue(WorktreeScanner.hasFilesInSubmoduleFolder(sub))
+
+        let link = root.appendingPathComponent("wt-link").path
+        git("worktree", "add", "-q", link, "-b", "wt-link", in: main)
+        try "data".write(toFile: link + "/var/app.db", atomically: true, encoding: .utf8)
+        try fm.removeItem(atPath: main + "/var")
+        try fm.createSymbolicLink(atPath: main + "/var", withDestinationPath: link + "/var")
+        XCTAssertEqual(WorktreeScanner.ignoredFileThatDiffers(worktree: link, main: main), "var/app.db",
+                       "the main copy is the same file, inside the worktree")
+        try fm.removeItem(atPath: main + "/var")
+
+        // Clean moves aside, checks again, removes; nothing stays at either path.
+        let go = root.appendingPathComponent("wt-go").path
+        git("worktree", "add", "-q", go, "-b", "wt-go", in: main)
+        let old = Date(timeIntervalSinceNow: -30 * 86400)
+        for f in ["HEAD", "index", "logs/HEAD"] {
+            try? fm.setAttributes([.modificationDate: old], ofItemAtPath: main + "/.git/worktrees/wt-go/\(f)")
+        }
+        let report = WorktreeScanner.scan(root: root.path, withSizes: false, cwds: [])
+        let item = try XCTUnwrap(report.items.first { $0.path.hasSuffix("/wt-go") })
+        XCTAssertTrue(item.verdict.isRemovable, "\(item.verdict)")
+        let r = WorktreeCleaner.clean(WorktreeReport(items: [item]))
+        XCTAssertEqual(r.removed.count, 1, "\(r.failed)")
+        XCTAssertFalse(fm.fileExists(atPath: go))
+        XCTAssertFalse(fm.fileExists(atPath: go + ".devpulse-removing"))
+    }
 }

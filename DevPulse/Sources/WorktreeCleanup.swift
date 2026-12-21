@@ -55,6 +55,14 @@ struct WorktreeFacts: Equatable {
     /// A rebase, merge, cherry-pick, revert or bisect in progress, or an
     /// index.lock: work that lives only in the worktree's git data.
     var operationInProgress: String?
+    /// The .git file is missing or not a small regular file.
+    var badGitFile = false
+    /// A submodule folder that holds files but no .git: git status does
+    /// not look inside it, and git worktree remove deletes them.
+    var filesInSubmoduleFolder = false
+    /// git -C in the folder works on another folder (per-worktree
+    /// core.worktree): every check would look at the wrong files.
+    var otherWorkTree = false
     /// A mounted volume inside the folder: git would delete its files.
     var mountInside = false
     /// Tracked files with a clean filter: the content check sees only the
@@ -96,6 +104,7 @@ enum WorktreeRules {
         if f.prunable { return .prune }
         if let m = f.managedBy { return .keep("managed by \(m)") }
         if f.inUse { return .keep("a process works in it") }
+        if f.badGitFile { return .keep("its .git file is missing or not a normal file") }
         if f.containsWorktree { return .keep("another worktree is inside it") }
         let idle = now.timeIntervalSince(f.lastActivity) / 86400
         let finished = f.merged || f.upstreamGone
@@ -113,6 +122,8 @@ enum WorktreeRules {
         if f.hiddenChanges { return .keep("has files marked skip-worktree or assume-unchanged") }
         if let op = f.operationInProgress { return .keep("\(op) in progress") }
         if f.mountInside { return .keep("a disk is mounted inside it") }
+        if f.otherWorkTree { return .keep("git works on another folder from here (core.worktree)") }
+        if f.filesInSubmoduleFolder { return .keep("has files in a submodule folder that is not set up") }
         if f.contentChanged { return .keep("has tracked files that differ from the last commit") }
         if f.filtered { return .keep("has tracked files with a clean filter (the content check cannot see past it)") }
         if f.nestedGit { return .keep("has a nested .git folder (another repo inside)") }
@@ -299,7 +310,10 @@ enum WorktreeScanner {
         if let d = defaultRef, !e.head.isEmpty {
             f.merged = git(["merge-base", "--is-ancestor", e.head, d], in: repo).status == 0
         }
-        if !f.isMain && !f.prunable { f.lastActivity = lastActivity(of: e, repo: repo) }
+        if !f.isMain && !f.prunable && !f.offline {
+            f.badGitFile = gitDir(ofWorktree: e.path) == nil
+            f.lastActivity = lastActivity(of: e, repo: repo)
+        }
         if let v = WorktreeRules.verdictBeforeStatus(f, now: now) { return v }
 
         // The slow checks, only for worktrees that may go.
@@ -314,6 +328,10 @@ enum WorktreeScanner {
             f.operationInProgress = "an unknown git state (no readable .git file)"
         }
         f.mountInside = hasMountInside(e.path)
+        let top = git(["rev-parse", "--show-toplevel"], in: e.path)
+        let topReal = realCasePath(top.out.trimmingCharacters(in: .newlines))
+        f.otherWorkTree = top.status != 0 || topReal == nil || topReal != realCasePath(e.path)
+        f.filesInSubmoduleFolder = hasFilesInSubmoduleFolder(e.path)
         // A git status that fails or times out counts as dirty: keep it.
         // Explicit flags: the user's config can hide untracked files.
         // A folder git cannot read gives only a warning on stderr: dirty.
@@ -406,7 +424,10 @@ enum WorktreeScanner {
 
     /// The path as the file system stores it (real case, no symlinks).
     static func realCasePath(_ path: String) -> String? {
-        let fd = open(path, O_RDONLY)
+        // Only a folder: open() on a FIFO blocks for ever.
+        var st = stat()
+        guard lstat(path, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { return nil }
+        let fd = open(path, O_RDONLY | O_NONBLOCK | O_DIRECTORY)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         var buf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
@@ -414,12 +435,28 @@ enum WorktreeScanner {
         return String(cString: buf)
     }
 
-    /// Any tracked file with a filter attribute. True when git fails.
+    /// A gitlink (submodule) folder that has entries but no .git. True when
+    /// git fails.
+    static func hasFilesInSubmoduleFolder(_ path: String) -> Bool {
+        let staged = git(["ls-files", "-s", "-z"], in: path)
+        guard staged.status == 0 else { return true }
+        let fm = FileManager.default
+        for rec in staged.out.split(separator: "\0") where rec.hasPrefix("160000 ") {
+            guard let tab = rec.firstIndex(of: "\t") else { continue }
+            let dir = path + "/" + rec[rec.index(after: tab)...]
+            guard let names = try? fm.contentsOfDirectory(atPath: dir) else { continue }
+            if !names.isEmpty && !names.contains(".git") { return true }
+        }
+        return false
+    }
+
+    /// Any tracked file with a filter or ident attribute. True when git fails.
     static func hasFilteredFiles(_ path: String) -> Bool {
         let files = git(["ls-files", "-z"], in: path)
         guard files.status == 0 else { return true }
         if files.out.isEmpty { return false }
-        let attrs = git(["check-attr", "-z", "--stdin", "filter"], in: path, input: files.out)
+        // ident too: its clean step collapses "$Id: ... $", so an edit there hides.
+        let attrs = git(["check-attr", "-z", "--stdin", "filter", "ident"], in: path, input: files.out)
         guard attrs.status == 0 else { return true }
         // -z output: path NUL attribute NUL value NUL
         let parts = attrs.out.split(separator: "\0", omittingEmptySubsequences: false)
@@ -455,7 +492,10 @@ enum WorktreeScanner {
         let base = repo + "/.git/worktrees"
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: base) else { return nil }
         for n in names {
-            let gd = (try? String(contentsOfFile: "\(base)/\(n)/gitdir", encoding: .utf8))?
+            let file = "\(base)/\(n)/gitdir"
+            var st = stat()
+            guard lstat(file, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size < 4096 else { continue }
+            let gd = (try? String(contentsOfFile: file, encoding: .utf8))?
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             if gd == path + "/.git" { return "\(base)/\(n)" }
         }
@@ -476,7 +516,11 @@ enum WorktreeScanner {
         // No reflog gives status 0 and no output; any failure keeps it.
         let log = git(["rev-list", "--walk-reflogs", "HEAD", "--"], in: path)
         guard log.status == 0 else { return true }
-        let shas = Set(log.out.split(separator: "\n").map(String.init).filter { $0.count >= 40 })
+        var shas = Set(log.out.split(separator: "\n").map(String.init).filter { $0.count >= 40 })
+        // ORIG_HEAD (after a reset or rebase) can hold the only pointer to
+        // a commit when the reflog is off.
+        let orig = git(["rev-parse", "--verify", "-q", "ORIG_HEAD"], in: path).out.trimmingCharacters(in: .whitespacesAndNewlines)
+        if orig.count >= 40 { shas.insert(orig) }
         guard !shas.isEmpty else { return false }
         let left = git(["rev-list", "--stdin", "--not", "--branches", "--remotes", "--tags"], in: path,
                        input: shas.joined(separator: "\n") + "\n")
@@ -586,6 +630,10 @@ enum WorktreeScanner {
             // A symlink: git deletes the link, never what it points to.
             var st = stat()
             if lstat(worktree + "/" + rel, &st) == 0, st.st_mode & S_IFMT == S_IFLNK { continue }
+            // The main copy must not live inside the worktree (via a symlink).
+            let mainReal = URL(fileURLWithPath: main + "/" + rel).resolvingSymlinksInPath().path
+            let wtReal = URL(fileURLWithPath: worktree).resolvingSymlinksInPath().path
+            if WorktreeRules.isInside(mainReal, wtReal) { return rel }
             if !sameTree(worktree + "/" + rel, main + "/" + rel, budget: &budget) { return rel }
         }
         return nil
@@ -598,6 +646,9 @@ enum WorktreeScanner {
     static func sameTree(_ a: String, _ b: String, budget: inout Int) -> Bool {
         var sa = stat(), sb = stat()
         guard lstat(a, &sa) == 0, lstat(b, &sb) == 0 else { return false }
+        // The same file (a symlinked folder in main points into the
+        // worktree): main holds no copy of its own.
+        if sa.st_dev == sb.st_dev && sa.st_ino == sb.st_ino { return false }
         let ta = sa.st_mode & S_IFMT, tb = sb.st_mode & S_IFMT
         guard ta == tb else { return false }
         let fm = FileManager.default
@@ -638,11 +689,28 @@ enum WorktreeScanner {
         }
     }
 
+    /// lsof -F prints a newline, tab or backslash in a name as \n, \t, \\.
+    static func unescapeLsof(_ s: String) -> String {
+        guard s.contains("\\") else { return s }
+        var out = "", it = s.makeIterator()
+        while let c = it.next() {
+            guard c == "\\", let n = it.next() else { out.append(c); continue }
+            switch n {
+            case "n": out.append("\n")
+            case "t": out.append("\t")
+            case "r": out.append("\r")
+            case "\\": out.append("\\")
+            default: out.append(c); out.append(n)
+            }
+        }
+        return out
+    }
+
     /// The working folder of every process of this user. Nil when lsof
     /// gives nothing: then DevPulse cannot know which worktrees are in use.
     static func processWorkingFolders() -> [String]? {
         let out = runTool("/usr/sbin/lsof", ["-a", "-u", NSUserName(), "-d", "cwd", "-Fn"])
-        let list = out.split(separator: "\n").compactMap { $0.hasPrefix("n") ? String($0.dropFirst()) : nil }
+        let list = out.split(separator: "\n").compactMap { $0.hasPrefix("n") ? unescapeLsof(String($0.dropFirst())) : nil }
         return list.isEmpty ? nil : list
     }
 
@@ -731,27 +799,50 @@ enum WorktreeCleaner {
                     continue
                 }
                 // A fresh process list for each one: a removal can take minutes.
-                let cwds = WorktreeScanner.processWorkingFolders()
                 let now = WorktreeScanner.verdict(for: entries[i], isMain: i == 0, repo: repo, defaultRef: defaultRef,
-                                                  gone: gone, cwds: cwds, otherWorktrees: entries.map(\.path), now: Date())
+                                                  gone: gone, cwds: WorktreeScanner.processWorkingFolders(),
+                                                  otherWorktrees: entries.map(\.path), now: Date())
                 guard now.isRemovable else {
                     if case .keep(let why) = now { result.failed.append((item.path, why)) }
                     progress?("kept \(item.path): changed since the scan")
                     continue
                 }
-                let r = WorktreeScanner.git(["worktree", "remove", item.path], in: repo, timeout: 600)
+                // The checks take minutes; a tool can write in the meantime.
+                // So first move the worktree aside: a tool that writes to the
+                // old path then gets an error, not a silent loss. Then check
+                // it again in its new place, and remove it only then.
+                let aside = item.path + ".devpulse-removing"
+                guard !FileManager.default.fileExists(atPath: aside),
+                      WorktreeScanner.git(["worktree", "move", item.path, aside], in: repo, timeout: 120).status == 0 else {
+                    result.failed.append((item.path, "git could not move it aside"))
+                    continue
+                }
+                let moved = WorktreeRules.parsePorcelain(WorktreeScanner.git(["worktree", "list", "--porcelain", "-z"], in: repo).out)
+                let again: WorktreeVerdict = moved.firstIndex(where: { $0.path == aside }).map { j in
+                    WorktreeScanner.verdict(for: moved[j], isMain: j == 0, repo: repo, defaultRef: defaultRef, gone: gone,
+                                            cwds: WorktreeScanner.processWorkingFolders(), otherWorktrees: moved.map(\.path), now: Date())
+                } ?? .keep("not found after the move")
+                guard again.isRemovable else {
+                    let back = WorktreeScanner.git(["worktree", "move", aside, item.path], in: repo, timeout: 120).status == 0
+                    let why: String = { if case .keep(let w) = again { return w }; return "changed" }()
+                    result.failed.append((item.path, back ? why : "\(why); it stays at \(aside)"))
+                    progress?("kept \(item.path): \(why)")
+                    continue
+                }
+                let r = WorktreeScanner.git(["worktree", "remove", aside], in: repo, timeout: 600)
                 if r.status == 0 {
                     result.removed.append(item.path)
                     result.freedMB += item.sizeMB ?? 0
                     progress?("removed \(item.path)")
-                } else if adminDirGone(item.path, repo: repo) {
+                } else if adminDirGone(aside, repo: repo) {
                     // git 2.39 deletes its own data even when the folder
                     // delete fails: the rest of the folder stays, orphaned.
-                    result.failed.append((item.path, "git deleted part of the folder, then stopped: look at it by hand"))
-                    appendGuardrailLog("Worktree removal stopped half way: \(item.path)")
+                    result.failed.append((item.path, "git deleted part of the folder, then stopped: look at \(aside) by hand"))
+                    appendGuardrailLog("Worktree removal stopped half way: \(aside)")
                     progress?("half removed \(item.path)")
                 } else {
-                    result.failed.append((item.path, "git refused (changed or untracked files)"))
+                    let back = WorktreeScanner.git(["worktree", "move", aside, item.path], in: repo, timeout: 120).status == 0
+                    result.failed.append((item.path, "git refused (changed or untracked files)" + (back ? "" : "; it stays at \(aside)")))
                     progress?("kept \(item.path): git refused")
                 }
             }
