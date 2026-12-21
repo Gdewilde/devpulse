@@ -1,0 +1,21 @@
+DevPulse/Sources/DevPulseApp.swift
+  s_ce19251c659d01::t_60e309be20d4de 626-630
+DevPulse/Sources/PopoverView.swift
+  s_ce19251c659d01::t_619390b85088fb 656
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "57248509adde4a4b06cbec960884a6836f396be9",
+  "prompts": {},
+  "sessions": {
+    "s_ce19251c659d01": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "50978578-bbe5-49b3-8298-63ad91ff0b28",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
