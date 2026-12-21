@@ -66,6 +66,9 @@ enum OffenderRules {
         "mds": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",
         "Chrome": "Chrome grows with open tabs. Turn on Memory Saver (Settings > Performance) and close tab groups you do not use.",
         "Google Chrome": "Chrome grows with open tabs. Turn on Memory Saver (Settings > Performance) and close tab groups you do not use.",
+        "com.apple.Virtualization.VirtualMachine": "This is the Docker Desktop (or other) virtual machine. Lower its memory limit in Docker Desktop > Settings > Resources, and quit Docker Desktop when you do not use it.",
+        "Claude CLI": "Each Claude Code session uses 0.5 to 2 GB and grows in long sessions. Close sessions you do not use, and start long ones again with /clear or a new session.",
+        "next-server": "Next.js dev servers grow over hours. Stop the ones you do not use: devpulse ports lists them.",
         "Disk": "Run devpulse disk to see the quick wins. Git worktrees are the usual cause: devpulse worktrees --clean --thin-snapshots.",
     ]
 
@@ -100,13 +103,22 @@ final class OffenderLog {
     private var events: [OffenderEvent] = []
     private let path: URL
     private let retention: TimeInterval = 30 * 86400
+    /// When each name was last in a repeat notice. Kept on disk, so that a
+    /// restart of DevPulse does not send the notice again.
     private var lastRepeatNotice: [String: Date] = [:]
+    private let noticePath: URL
 
     init(directory: URL? = nil) {
         let dir = directory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
             .appendingPathComponent("DevPulse")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         path = dir.appendingPathComponent("offenders.json")
+        noticePath = dir.appendingPathComponent("offender-notices.json")
+        if let data = try? Data(contentsOf: noticePath) {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            lastRepeatNotice = (try? decoder.decode([String: Date].self, from: data)) ?? [:]
+        }
         if let data = try? Data(contentsOf: path) {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
@@ -165,6 +177,14 @@ final class OffenderLog {
                 return o.name
             }
         }
+        .also { if !$0.isEmpty { saveNotices() } }
+    }
+
+    private func saveNotices() {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        let data = queue.sync { try? encoder.encode(lastRepeatNotice) }
+        if let data { try? data.write(to: noticePath, options: .atomic) }
     }
 
     /// Runs on `queue`.
@@ -173,4 +193,8 @@ final class OffenderLog {
         encoder.dateEncodingStrategy = .iso8601
         if let data = try? encoder.encode(events) { try? data.write(to: path, options: .atomic) }
     }
+}
+
+private extension Array {
+    func also(_ body: (Self) -> Void) -> Self { body(self); return self }
 }
