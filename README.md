@@ -121,6 +121,24 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - `devpulse budget` — an admission check agents call before heavy work: free cores (sampled), available memory, swap, kernel pressure, and optionally how long you've been away from the keyboard
 - `--wait` polls until the budget fits (or `--timeout`), so a job queue waits its turn instead of piling on
 
+**Disk, worktrees and repeat offenders** _(v1.8)_
+- Free disk space is memory too: macOS grows swap in files on the boot disk. DevPulse checks free space every 5 minutes, and treats a disk that will be full within 6 hours as low
+- When the disk is low, it lists the quick wins and asks before it deletes anything. The one-click clean takes only items that come back by themselves: package caches, Docker build cache, old DerivedData
+- `devpulse worktrees` finds git worktrees that can go: merged or idle, with all work in commits, not in use, not locked, not made by Orca, and with the same `.env` files as the main checkout. `--clean` removes them with `git worktree remove` (the branches stay). `--thin-snapshots` also thins the Time Machine local snapshots that still hold the removed files
+- `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
+- `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
+
+**Learn from answers** _(v1.8)_
+- After you give the same yes 3 times in a row, the prompt offers "Always" (for example "Always restart fseventsd")
+- Then DevPulse does that action without a prompt, at most once in 30 minutes, and sends a notice
+- Only actions that lose no work can become rules: daemon restarts and the safe cache cleanup. Quit and kill always ask
+- `devpulse rules` lists the rules; `devpulse rules --remove fseventsd` removes one. Settings has the same list
+
+**Timeline chart** _(v1.8)_
+- The popover shows memory used and swap, and free disk in its own chart, for the last 24 hours, with a mark for each prompt, restart, pause, cleanup and leak. Hover shows the values and the events at that time
+- "Memory Timeline" opens a large chart with the list of events
+- `devpulse timeline --png chart.png` saves the same chart
+
 **RAM Report & Timeline**
 - Full report panel via Cmd+Shift+M
 - System overview, GPU stats, verdict, waste breakdown, top processes, AI model compatibility
@@ -215,6 +233,12 @@ devpulse babysit --target-free-mb 8192 --json    # long-run watchdog
 devpulse jobs                                    # heavy jobs per agent session
 devpulse pause 11193 && devpulse resume all      # SIGSTOP / SIGCONT a job tree
 devpulse budget --cpu 6 --mem 8G --wait          # admission check before heavy work
+devpulse disk                                    # free space and quick wins
+devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktrees
+devpulse churn                                   # folders with the most file changes
+devpulse offenders                               # processes that keep causing trouble
+devpulse rules                                   # actions DevPulse does without asking
+devpulse timeline --png chart.png                # 24 h chart of memory, swap and disk
 ```
 
 `status` and `watch` include battery — percent, AC state, time-to-empty,
@@ -377,6 +401,9 @@ DevPulse is a native Swift app that runs in your menu bar. It uses:
 # Build and install (dev mode, ad-hoc signing)
 bash build.sh
 
+# Unit tests (with only the Command Line Tools, this uses an XCTest stand-in)
+scripts/test.sh [filter]
+
 # Release build (with Developer ID)
 DEVELOPER_ID="Developer ID Application: ..." bash release.sh
 ```
@@ -398,6 +425,12 @@ DevPulse/Sources/
   CleanupActions.swift     — Quick Clean, smart cleanup, dev artifact scanner
   SessionProfiles.swift    — Session profile detection, switching, learning
   Preferences.swift        — App preferences and settings storage
+  DiskWatch.swift          — Free disk space, quick wins, the disk prompt
+  WorktreeCleanup.swift    — Finds and removes merged or idle git worktrees
+  ChurnWatch.swift         — File changes per folder, and fseventsd growth
+  OffenderLog.swift        — Repeat offenders and their usual fix
+  StandingRules.swift      — "Always" rules learned from your answers
+  TimelineChart.swift      — The 24 h chart (Swift Charts)
   ProfileSettingsView.swift — Settings panel UI
   TimelineStore.swift      — Memory timeline recording and event detection
 ```
