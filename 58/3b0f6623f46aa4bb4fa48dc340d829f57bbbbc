@@ -1,0 +1,24 @@
+DevPulse/Sources/WorktreeCleanup.swift
+  s_9fdbaa527b350b::t_853a631835891b 48-50,80,266-267,502-504,506-510,512,579-581,583-587
+  s_9fdbaa527b350b::t_99aff8ca028cc2 505,511,513-516
+DevPulse/Sources/TopProcesses.swift
+  s_9fdbaa527b350b::t_853a631835891b 832-833,836-840,843-845,850-857,895,897-900
+DevPulse/Tests/WorktreeCleanupTests.swift
+  s_9fdbaa527b350b::t_99aff8ca028cc2 293-305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "583b0f6623f46aa4bb4fa48dc340d829f57bbbbc",
+  "prompts": {},
+  "sessions": {
+    "s_9fdbaa527b350b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "947a7895-0377-43fb-802f-dd0c07409bd1",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
