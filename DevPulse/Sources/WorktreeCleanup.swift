@@ -416,12 +416,18 @@ enum WorktreeScanner {
 
     /// A mounted file system at or below `path` (other than the one it is on).
     static func hasMountInside(_ path: String) -> Bool {
-        var mounts: UnsafeMutablePointer<statfs>?
-        let n = getmntinfo(&mounts, MNT_NOWAIT)
-        guard n > 0, let mounts else { return true }
+        // getfsstat with our own buffer: getmntinfo shares one static
+        // buffer, and the scan runs on many threads.
+        let count = getfsstat(nil, 0, MNT_NOWAIT)
+        guard count > 0 else { return true }
+        let cap = Int(count) + 8
+        let buf = UnsafeMutablePointer<statfs>.allocate(capacity: cap)
+        defer { buf.deallocate() }
+        let n = getfsstat(buf, Int32(cap * MemoryLayout<statfs>.stride), MNT_NOWAIT)
+        guard n > 0 else { return true }
         let real = realCasePath(path) ?? path
         for i in 0..<Int(n) {
-            let on = withUnsafePointer(to: mounts[i].f_mntonname) {
+            let on = withUnsafePointer(to: buf[i].f_mntonname) {
                 $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
             }
             if on != "/" && (WorktreeRules.isInside(on, path) || WorktreeRules.isInside(on, real)) { return true }
@@ -781,6 +787,8 @@ struct WorktreeRemoval {
     var removed: [String] = []
     var failed: [(path: String, reason: String)] = []
     var freedMB = 0
+    /// Another clean held the lock: nothing was tried.
+    var busy = false
 }
 
 /// The signal that came while a worktree was aside (see holdSignals).
@@ -798,7 +806,9 @@ enum WorktreeCleaner {
         let file = admin + "/" + markerName
         var st = stat()
         guard lstat(file, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size < 4096 else { return nil }
-        return (try? String(contentsOfFile: file, encoding: .utf8))?.trimmingCharacters(in: .newlines)
+        guard let text = (try? String(contentsOfFile: file, encoding: .utf8))?.trimmingCharacters(in: .newlines),
+              text.hasPrefix("/") else { return nil }
+        return text
     }
 
     @discardableResult
@@ -867,7 +877,7 @@ enum WorktreeCleaner {
     static func holdSignals() -> [Int32: sig_t?] {
         guard holdsSignals else { return [:] }
         var old: [Int32: sig_t?] = [:]
-        for sig in [SIGINT, SIGTERM, SIGHUP] { old[sig] = signal(sig) { s in devpulsePendingSignal = s } }
+        for sig in [SIGINT, SIGTERM, SIGHUP, SIGQUIT] { old[sig] = signal(sig) { s in devpulsePendingSignal = s } }
         return old
     }
 
@@ -897,8 +907,13 @@ enum WorktreeCleaner {
             guard let original = asideMarker(e.path) else { continue }
             // Act only on a worktree exactly where DevPulse put it. Back at
             // its place, or moved on by the user: drop the marker only.
-            guard samePath(e.path, original + asideSuffix) else {
+            guard e.path == original + asideSuffix || samePath(e.path, original + asideSuffix) else {
                 setMarker(e.path, original: nil)
+                continue
+            }
+            // Removal stopped half way: never put a broken checkout back.
+            if lostTrackedFiles(e.path) {
+                notes.append("\(e.path): a removal stopped half way (tracked files are gone). Look at it by hand; it stays there")
                 continue
             }
             // No -f -f here: a lock now is the user's, not DevPulse's.
@@ -924,6 +939,8 @@ enum WorktreeCleaner {
         var result = WorktreeRemoval()
         guard let lockFD = takeCleanLock() else {
             result.failed = report.removable.map { ($0.path, "another worktree clean runs now") }
+            result.busy = true
+            progress?("Another worktree clean runs now (the app or a terminal). Try again when it is done.")
             return result
         }
         defer { flock(lockFD, LOCK_UN); close(lockFD) }

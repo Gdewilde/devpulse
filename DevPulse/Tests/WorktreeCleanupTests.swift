@@ -545,10 +545,27 @@ final class WorktreeCleanupTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: elsewhere + "/.git"))
         XCTAssertNil(WorktreeCleaner.asideMarker(elsewhere))
 
+        // A relative marker does not count.
+        WorktreeCleaner.setMarker(w, original: "w")
+        XCTAssertNil(WorktreeCleaner.asideMarker(w))
+        WorktreeCleaner.setMarker(w, original: nil)
+
+        // A removal that stopped half way: it stays aside, with a note.
+        let w2 = root.appendingPathComponent("w2").path
+        try "x".write(toFile: main + "/f.txt", atomically: true, encoding: .utf8)
+        git("add", "f.txt", in: main); git("commit", "-qm", "f", in: main)
+        git("worktree", "add", "-q", w2, "-b", "w2", in: main)
+        WorktreeCleaner.setMarker(w2, original: w2)
+        XCTAssertNil(WorktreeCleaner.move(w2, to: w2 + ".devpulse-removing", repo: main, force: false))
+        try fm.removeItem(atPath: w2 + ".devpulse-removing/f.txt")
+        let half = WorktreeCleaner.restoreLeftAside(repo: main)
+        XCTAssertEqual(half.count, 1); XCTAssertTrue(half[0].contains("half way"), half[0])
+        XCTAssertTrue(fm.fileExists(atPath: w2 + ".devpulse-removing/.git"))
+
         // A user's own worktree with that name, no marker: left alone.
         let mine = root.appendingPathComponent("x.devpulse-removing").path
         git("worktree", "add", "-q", mine, "-b", "x", in: main)
-        XCTAssertTrue(WorktreeCleaner.restoreLeftAside(repo: main).isEmpty)
+        XCTAssertEqual(WorktreeCleaner.restoreLeftAside(repo: main).count, 1, "only the half-removed note")
         XCTAssertTrue(fm.fileExists(atPath: mine + "/.git"))
     }
 }
