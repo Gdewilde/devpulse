@@ -15,6 +15,7 @@ public struct XCTestFailure {
 public enum XCTestRun {
     public static var current = ""
     public static var failures: [XCTestFailure] = []
+    public static var skipped: [String] = []
 
     static func fail(_ message: String, _ file: StaticString, _ line: UInt) {
         failures.append(XCTestFailure(test: current, message: message,
@@ -30,6 +31,24 @@ open class XCTestCase {
     public required init() {}
     open func setUp() {}
     open func tearDown() {}
+    open func setUpWithError() throws {}
+    open func tearDownWithError() throws {}
+}
+
+/// Thrown by XCTSkip, XCTSkipIf and XCTSkipUnless: the test is skipped, not failed.
+public struct XCTSkip: Error, CustomStringConvertible {
+    public let description: String
+    public init(_ message: String = "") { description = message }
+}
+
+public func XCTSkipIf(_ expression: @autoclosure () throws -> Bool, _ message: @autoclosure () -> String = "",
+                      file: StaticString = #filePath, line: UInt = #line) throws {
+    if try expression() { throw XCTSkip(message()) }
+}
+
+public func XCTSkipUnless(_ expression: @autoclosure () throws -> Bool, _ message: @autoclosure () -> String = "",
+                          file: StaticString = #filePath, line: UInt = #line) throws {
+    if try !expression() { throw XCTSkip(message()) }
 }
 
 private func describe(_ message: @autoclosure () -> String) -> String {
@@ -147,7 +166,13 @@ public func XCTRunTest<T: XCTestCase>(_ type: T.Type, _ name: String, _ body: (T
     XCTestRun.current = "\(T.self).\(name)"
     let t = T()
     t.setUp()
-    do { try body(t) } catch is XCTUnwrapError {
+    do {
+        try t.setUpWithError()
+        try body(t)
+    } catch is XCTUnwrapError {
+    } catch let skip as XCTSkip {
+        XCTestRun.skipped.append("\(T.self).\(name): \(skip.description)")
     } catch { XCTestRun.fail("threw \(error)", #filePath, #line) }
+    do { try t.tearDownWithError() } catch { XCTestRun.fail("tearDown threw \(error)", #filePath, #line) }
     t.tearDown()
 }
