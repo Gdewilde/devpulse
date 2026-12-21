@@ -523,13 +523,27 @@ final class WorktreeCleanupTests: XCTestCase {
         WorktreeCleaner.setMarker(w, original: w)
         XCTAssertNil(WorktreeCleaner.move(w, to: w + ".devpulse-removing", repo: main, force: false))
         XCTAssertEqual(WorktreeCleaner.asideMarker(w + ".devpulse-removing"), w)
-        // A lock taken in the meantime does not stop the move back.
+        // A lock taken since then is the user's: no move, a note.
         git("worktree", "lock", w + ".devpulse-removing", in: main)
+        XCTAssertEqual(WorktreeCleaner.restoreLeftAside(repo: main).count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: w + ".devpulse-removing/.git"), "a user's lock is respected")
+        git("worktree", "unlock", w + ".devpulse-removing", in: main)
         let notes = WorktreeCleaner.restoreLeftAside(repo: main)
         XCTAssertEqual(notes.count, 1, "\(notes)")
         XCTAssertTrue(fm.fileExists(atPath: w + "/.git"))
         XCTAssertNil(WorktreeCleaner.asideMarker(w), "the marker is gone after the move back")
-        git("worktree", "unlock", w, in: main)
+
+        // A marker at the original path (moved back by hand): dropped, no move.
+        WorktreeCleaner.setMarker(w, original: w)
+        XCTAssertTrue(WorktreeCleaner.restoreLeftAside(repo: main).isEmpty)
+        XCTAssertNil(WorktreeCleaner.asideMarker(w))
+        // A marker on a worktree the user moved elsewhere: dropped, no move.
+        WorktreeCleaner.setMarker(w, original: w)
+        let elsewhere = root.appendingPathComponent("w-mine").path
+        git("worktree", "move", w, elsewhere, in: main)
+        XCTAssertTrue(WorktreeCleaner.restoreLeftAside(repo: main).isEmpty)
+        XCTAssertTrue(fm.fileExists(atPath: elsewhere + "/.git"))
+        XCTAssertNil(WorktreeCleaner.asideMarker(elsewhere))
 
         // A user's own worktree with that name, no marker: left alone.
         let mine = root.appendingPathComponent("x.devpulse-removing").path
