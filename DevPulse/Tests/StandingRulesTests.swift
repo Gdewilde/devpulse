@@ -77,4 +77,22 @@ final class StandingRulesTests: XCTestCase {
         XCTAssertTrue(again.rules.isEmpty)
         XCTAssertFalse(again.shouldOfferAlways(key: key, now: now), "removing a rule starts the count again")
     }
+
+    /// The CLI removes a rule from another process: the app must see it,
+    /// and must not write the rule back.
+    func testRemovalByAnotherProcessIsSeen() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = StandingRules(directory: dir)
+        app.add(key: key, label: "Restart fseventsd", at: now)
+        XCTAssertTrue(app.hasRule(key))
+
+        Thread.sleep(forTimeInterval: 0.05)
+        let cli = StandingRules(directory: dir)
+        XCTAssertEqual(cli.remove("fseventsd").count, 1)
+
+        XCTAssertFalse(app.hasRule(key), "the app reads the changed file")
+        app.recordAnswer(key: RuleKey.diskCleanSafe, yes: true, at: now)
+        XCTAssertTrue(StandingRules(directory: dir).rules.isEmpty, "the app's next save does not bring the rule back")
+    }
 }
