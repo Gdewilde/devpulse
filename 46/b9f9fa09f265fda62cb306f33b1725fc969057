@@ -1,0 +1,31 @@
+DevPulse/Sources/AgentData.swift
+  s_c356861f294dab::t_01ad1f739a40e6 81
+DevPulse/Sources/CleanupActions.swift
+  s_c356861f294dab::t_b3450fb12b334d 476-480
+DevPulse/Sources/DevPulseApp.swift
+  s_c356861f294dab::t_e573afca139ac0 886-887
+DevPulse/Sources/Quarantine.swift
+  s_c356861f294dab::t_47e1bd1279e185 72-74,91,127-128,131
+DevPulse/Sources/SessionLink.swift
+  s_c356861f294dab::t_2c7d5e75147ba8 239-241,243-244
+DevPulse/Tests/DuplicatesTests.swift
+  s_c356861f294dab::t_82b389ac541028 140
+DevPulse/Tests/QuarantineTests.swift
+  s_c356861f294dab::t_5bfee7d6756ffd 43-46,80-86,222
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "46b9f9fa09f265fda62cb306f33b1725fc969057",
+  "prompts": {},
+  "sessions": {
+    "s_c356861f294dab": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97cd1903-d3ef-4d2f-b0eb-b88a5cb866d4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
