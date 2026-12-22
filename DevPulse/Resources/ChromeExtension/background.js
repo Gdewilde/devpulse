@@ -58,6 +58,8 @@ function describe(t) {
     pinned: !!t.pinned,
     audible: !!t.audible,
     discarded: !!t.discarded,
+    // "unloaded": restored after a restart and never opened. It has no process.
+    status: t.status || "",
     autoDiscardable: t.autoDiscardable !== false,
     lastAccessed: t.lastAccessed || 0,
   };
