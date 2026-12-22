@@ -27,8 +27,23 @@ class AppState: ObservableObject {
     @Published var lastGuardrailEvent: String? = nil
     @Published var guardrailKills: Int = 0
 
+    // Disk watch: free space on the data volume (swap lives there too).
+    @Published var diskFreeMB: Int? = nil
+    @Published var diskLevel: DiskLevel = .ok
+    @Published var worktreeSummary: WorktreeSummary? = nil
+    @Published var topChurn: ChurnTop? = nil
+    /// The folder that grew most in the last 2 hours (1 GB or more).
+    @Published var topGrowth: FolderGrowth? = nil
+    /// Hours until the disk is full at the current rate; nil when it does not fill fast.
+    @Published var diskHoursUntilFull: Double? = nil
+    @Published var timelineChart: TimelineChartData? = nil
+
     // Agent jobs + pause state (v1.8)
     @Published var agentJobs: AgentJobsReport = .empty
+    /// Each agent CLI session with its memory, CPU and idle time.
+    @Published var agentSessions: [PressurePlanner.AgentSessionUsage] = []
+    /// Chrome tabs from the DevPulse Tabs extension. nil: not connected.
+    @Published var chromeTabs: [ChromeTab]? = nil
     /// Pids DevPulse paused that are still stopped (from paused.json, verified live).
     @Published var pausedPids: Set<Int32> = []
     /// Last pause/resume outcome, shown under the Agent jobs section.
@@ -102,4 +117,17 @@ struct OptimizerImpact {
         }
         previousSwapGB = current
     }
+}
+
+struct WorktreeSummary: Equatable {
+    let removable: Int
+    let mb: Int
+    let total: Int
+    let scannedAt: Date
+}
+
+struct ChurnTop: Equatable {
+    let group: String
+    let count: Int
+    let kind: String?
 }

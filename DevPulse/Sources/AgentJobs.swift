@@ -88,7 +88,7 @@ func parsePSTable(_ output: String) -> [PSRow] {
         rows.append(PSRow(
             pid: pid, ppid: ppid, uid: uid, cpuPercent: cpu, rssKB: rss,
             elapsedSec: parseElapsed(String(parts[5])), stat: String(parts[6]),
-            args: String(parts[7])
+            args: parts[7].trimmingCharacters(in: .whitespaces)
         ))
     }
     return rows
@@ -378,9 +378,103 @@ func readPSTable() -> [PSRow] {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     return parsePSTable(String(data: data, encoding: .utf8) ?? "")
+}
+
+/// Each agent CLI session of this user, with its process tree, memory, CPU
+/// and idle time. An agent CLI started by another one is part of the outer
+/// session. Idle time comes from the newest Claude Code transcript in the
+/// session's folder; for other kinds it is unknown, so they count as busy.
+func getAgentSessionUsage(rows: [PSRow]? = nil, now: Date = Date()) -> [PressurePlanner.AgentSessionUsage] {
+    let rows = rows ?? readPSTable()
+    let uid = getuid()
+    let byPid = Dictionary(rows.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
+    func kind(_ r: PSRow) -> String? { AgentCLI.kind(name: r.name, args: r.args) }
+    func hasAgentAncestor(_ r: PSRow) -> Bool {
+        var cur = r.ppid
+        var hops = 0
+        while cur > 1, hops < 64, let p = byPid[cur] {
+            if kind(p) != nil { return true }
+            cur = p.ppid
+            hops += 1
+        }
+        return false
+    }
+    // Read Orca's terminals only when an agent runs (it starts a process).
+    var orca: [OrcaTerminal]?
+    return rows.compactMap { r -> PressurePlanner.AgentSessionUsage? in
+        guard r.uid == uid, r.pid != getpid(), let k = kind(r), !hasAgentAncestor(r) else { return nil }
+        let tree = [r.pid] + AgentJobAttribution.descendants(of: r.pid, rows: rows)
+        let treeRows = tree.compactMap { byPid[$0] }
+        let cwd = processCwd(r.pid)
+        let folder = cwd.map { ($0 as NSString).lastPathComponent } ?? "unknown folder"
+        let label = claudeSessionLabel(name: r.name, args: r.args).map { "\(folder), \($0)" } ?? folder
+        var idle: Int?
+        let record = k == "claude" ? readClaudeSessionRecord(pid: r.pid) : nil
+        if let record {
+            // Claude Code's own status is exact for this one session.
+            idle = record.status == "idle" ? max(0, Int(now.timeIntervalSince(record.statusSince))) : 0
+        } else if k == "claude", let cwd, let last = newestClaudeTranscript(cwd: cwd) {
+            idle = max(0, Int(now.timeIntervalSince(last)))
+        }
+        if orca == nil { orca = SessionLink.orcaTerminals(now: now) }
+        let term = cwd.flatMap { OrcaRules.match(cwd: $0, in: orca ?? []) }
+        // No status of its own: the terminal's last output is the better
+        // idle time (a session in Orca prints while it works).
+        if record == nil, let last = term?.lastOutputAt {
+            let orcaIdle = max(0, Int(now.timeIntervalSince(last)))
+            idle = idle.map { min($0, orcaIdle) } ?? orcaIdle
+        }
+        return .init(pid: r.pid, kind: k, label: label, pids: tree,
+                     memoryMB: treeRows.reduce(0) { $0 + $1.rssMB },
+                     cpuPercent: treeRows.reduce(0) { $0 + $1.cpuPercent },
+                     idleSec: idle, name: record?.name ?? term.flatMap { $0.title.isEmpty ? nil : $0.title },
+                     status: record?.status, orcaHandle: term?.handle, orcaTitle: term?.title, cwd: cwd)
+    }
+}
+
+/// What Claude Code records about one running session.
+struct ClaudeSessionRecord: Equatable {
+    let name: String?
+    /// "busy", "idle", "shell" (runs a command), "waiting"…
+    let status: String
+    let statusSince: Date
+}
+
+/// Claude Code (2.1 and later) keeps ~/.claude/sessions/<pid>.json for each
+/// running session, with its name and a live status. nil when there is none.
+func readClaudeSessionRecord(pid: Int32, home: URL = FileManager.default.homeDirectoryForCurrentUser) -> ClaudeSessionRecord? {
+    let url = home.appendingPathComponent(".claude/sessions/\(pid).json")
+    guard let data = try? Data(contentsOf: url) else { return nil }
+    return parseClaudeSessionRecord(data, pid: pid)
+}
+
+func parseClaudeSessionRecord(_ data: Data, pid: Int32) -> ClaudeSessionRecord? {
+    guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+          (obj["pid"] as? NSNumber)?.int32Value == pid,
+          let status = obj["status"] as? String,
+          let ms = (obj["statusUpdatedAt"] as? NSNumber)?.doubleValue else { return nil }
+    let name = (obj["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    return ClaudeSessionRecord(name: name, status: status, statusSince: Date(timeIntervalSince1970: ms / 1000))
+}
+
+/// When a Claude Code session in `cwd` last wrote a transcript. Used only
+/// when Claude Code keeps no session record (versions before 2.1). Claude Code
+/// keeps them in ~/.claude/projects/<cwd with every non-alphanumeric
+/// character as "-">/. Two sessions in one folder share the newest time, so
+/// both count as active when either one is: the safe side.
+func newestClaudeTranscript(cwd: String) -> Date? {
+    let encoded = String(cwd.map { $0.isASCII && ($0.isLetter || $0.isNumber) ? $0 : "-" })
+    let dir = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".claude/projects/\(encoded)")
+    guard let files = try? FileManager.default.contentsOfDirectory(
+        at: dir, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
+    return files.filter { $0.pathExtension == "jsonl" }
+        .compactMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
+        .max()
 }
 
 /// Current agent jobs. One `ps` call plus a libproc cwd lookup for each agent

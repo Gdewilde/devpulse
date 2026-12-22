@@ -71,6 +71,7 @@ func scanListeningPorts() -> PortScanResult {
     do { try proc.run() } catch {
         return PortScanResult(ports: [], conflicts: [], systemConflicts: [])
     }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
 
@@ -152,6 +153,7 @@ private func projectForPid(_ pid: Int32) -> String? {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return nil }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
 

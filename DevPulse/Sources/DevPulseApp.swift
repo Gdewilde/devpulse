@@ -10,6 +10,11 @@ struct DevPulseEntry {
         // Dual-mode binary: when invoked with a recognized subcommand,
         // dispatch to the CLI and exit before NSApp setup.
         let args = CommandLine.arguments
+        // Chrome starts this binary as the native messaging host of the
+        // DevPulse Tabs extension, with the extension's origin as argument.
+        if ChromeExtension.isHostLaunch(args: args) {
+            exit(ChromeHost.run())
+        }
         if CLI.shouldRun(args: args) {
             exit(CLI.run(args: args))
         }
@@ -35,6 +40,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var eventMonitor: Any?
     private let autoOptimizer = AutoOptimizer()
     private let memoryGuardrail = MemoryGuardrail(prefs: Preferences.shared)
+    private let diskWatch = DiskWatch()
     private let timelineStore = TimelineStore()
     private let swapTracker = SwapTracker()
     private let ollamaMonitor = OllamaMonitor()
@@ -52,7 +58,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         // Popover
         popover = NSPopover()
-        popover.contentSize = NSSize(width: 340, height: 520)
+        popover.contentSize = NSSize(width: 360, height: 560)
         popover.behavior = .transient
         popover.animates = true
         popover.contentViewController = NSHostingController(
@@ -77,7 +83,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             self?.appState.updateSwapTrend()
             self?.swapTracker.record(swapGB: self?.appState.stats.swapUsedGB ?? 0)
             self?.updateStatusBar()
-            self?.refreshData()
+            self?.refreshData(fromTimer: true)
         }
 
         // Detect local AI runtimes once at launch (presentation-neutral CTAs)
@@ -94,6 +100,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         // so it stays running but no-ops when the user disables it.
         memoryGuardrail.appState = appState
         memoryGuardrail.start()
+        diskWatch.appState = appState
+        diskWatch.seed(from: timelineStore.getSnapshots(hours: 6))
+        diskWatch.start()
+        ChurnWatch.shared.start()
+        refreshTimelineChart()
 
         // Fetch SSD health once (slow operation)
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -158,71 +169,126 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Data Refresh
 
-    private func refreshData() {
+    /// Tasks of earlier refreshes that have not finished. A task that hangs
+    /// (a `docker` call when Docker Desktop hangs) is not started again
+    /// until it ends, so hung calls cannot pile up.
+    private let refreshTasks = RefreshTasks()
+    private var refreshInFlightSince: Date?
+    private var refreshPending = false
+
+    private func refreshData(fromTimer: Bool = false) {
+        // One refresh at a time. Before 21 Dec 2026 each refresh waited
+        // forever for all its tasks: one hung `docker stats` stopped every
+        // refresh for 5 days, and 129 calls piled up.
+        // A refresh asked for while one runs (after a kill or a cleanup)
+        // runs when that one ends. A timer tick is dropped: under memory
+        // pressure refreshes take long, and must not run back to back.
+        if let since = refreshInFlightSince, Date().timeIntervalSince(since) < 60 {
+            if !fromTimer { refreshPending = true }
+            return
+        }
+        refreshInFlightSince = Date()
+        let tasks = refreshTasks
         DispatchQueue.global(qos: .utility).async { [weak self] in
             guard let self = self else { return }
 
             // Gather data in parallel
             let group = DispatchGroup()
+            let lock = NSLock()
+            var done = Set<String>()
             var procs: [ProcessInfo_Memory] = []
             var zombies: [ZombieGroup] = []
             var docker: DockerStats?
             var chrome: ChromeStats?
+            var chromeTabs: [ChromeTab]?
             var inactive: [InactiveServerGroup] = []
             var gpu: GPUMemoryInfo?
             var ollama: OllamaStatus?
             var agentJobs: AgentJobsReport = .empty
             var pausedPids: Set<Int32> = []
+            var agentSessions: [PressurePlanner.AgentSessionUsage] = []
 
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                procs = getTopProcesses(limit: 8)
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                zombies = getZombieProcesses()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                docker = getDockerStats()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                chrome = getChromeStats()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                inactive = getInactiveDevServers()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                gpu = getGPUMemoryInfo()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                ollama = self.ollamaMonitor.getStatus()
-                group.leave()
-            }
-            group.enter()
-            DispatchQueue.global(qos: .utility).async {
-                agentJobs = getAgentJobs()
-                pausedPids = PauseController.pausedPids()
-                group.leave()
+            func run(_ name: String, _ work: @escaping () -> Void) {
+                guard tasks.begin(name) else { return }
+                group.enter()
+                DispatchQueue.global(qos: .utility).async {
+                    work()
+                    lock.lock(); done.insert(name); lock.unlock()
+                    tasks.end(name)
+                    group.leave()
+                }
             }
 
-            group.wait()
+            run("processes") { let v = getTopProcesses(limit: 8); lock.lock(); procs = v; lock.unlock() }
+            run("zombies") { let v = getZombieProcesses(); lock.lock(); zombies = v; lock.unlock() }
+            run("docker") { let v = getDockerStats(); lock.lock(); docker = v; lock.unlock() }
+            run("chrome") {
+                let v = getChromeStats()
+                let t = ChromeBridge.hosts().isEmpty ? nil : ChromeBridge.listTabs(timeout: 2)
+                lock.lock(); chrome = v; chromeTabs = t; lock.unlock()
+            }
+            run("dev servers") { let v = getInactiveDevServers(); lock.lock(); inactive = v; lock.unlock() }
+            run("gpu") { let v = getGPUMemoryInfo(); lock.lock(); gpu = v; lock.unlock() }
+            run("ollama") { let v = self.ollamaMonitor.getStatus(); lock.lock(); ollama = v; lock.unlock() }
+            run("agent jobs") {
+                let rows = readPSTable()
+                let j = getAgentJobs(rows: rows), p = PauseController.pausedPids()
+                let s = getAgentSessionUsage(rows: rows)
+                lock.lock(); agentJobs = j; pausedPids = p; agentSessions = s; lock.unlock()
+            }
 
+            if group.wait(timeout: .now() + 20) == .timedOut {
+                let late = tasks.running.sorted().joined(separator: ", ")
+                appendGuardrailLog("Refresh: no answer in 20 s from \(late) — kept their old values")
+            }
+            lock.lock()
+            let finished = done
+            let (procsNow, zombiesNow, dockerNow, chromeNow, inactiveNow, gpuNow, ollamaNow, jobsNow, pausedNow) =
+                (procs, zombies, docker, chrome, inactive, gpu, ollama, agentJobs, pausedPids)
+            let sessionsNow = agentSessions
+            let tabsNow = chromeTabs
+            lock.unlock()
+
+            DispatchQueue.main.async {
+                self.applyRefresh(finished: finished, procs: procsNow, zombies: zombiesNow, docker: dockerNow,
+                                  chrome: chromeNow, inactive: inactiveNow, gpu: gpuNow, ollama: ollamaNow,
+                                  agentJobs: jobsNow, pausedPids: pausedNow, agentSessions: sessionsNow,
+                                  chromeTabs: tabsNow)
+                self.refreshInFlightSince = nil
+                if self.refreshPending {
+                    self.refreshPending = false
+                    self.refreshData()
+                }
+            }
+        }
+    }
+
+    /// Put the refresh results on screen. A task that did not finish keeps
+    /// its old value. Runs on main.
+    private func applyRefresh(finished: Set<String>, procs procsIn: [ProcessInfo_Memory], zombies zombiesIn: [ZombieGroup],
+                              docker dockerIn: DockerStats?, chrome chromeIn: ChromeStats?,
+                              inactive inactiveIn: [InactiveServerGroup], gpu gpuIn: GPUMemoryInfo?,
+                              ollama ollamaIn: OllamaStatus?, agentJobs agentJobsIn: AgentJobsReport,
+                              pausedPids pausedIn: Set<Int32>,
+                              agentSessions sessionsIn: [PressurePlanner.AgentSessionUsage],
+                              chromeTabs tabsIn: [ChromeTab]?) {
+        let procs = finished.contains("processes") ? procsIn : appState.processes
+        let zombies = finished.contains("zombies") ? zombiesIn : appState.zombies
+        let docker = finished.contains("docker") ? dockerIn : appState.dockerStats
+        let chrome = finished.contains("chrome") ? chromeIn : appState.chromeStats
+        let inactive = finished.contains("dev servers") ? inactiveIn : appState.inactiveServers
+        let gpu = finished.contains("gpu") ? gpuIn : appState.gpuMemory
+        let ollama = finished.contains("ollama") ? ollamaIn : appState.ollamaStatus
+        let agentJobs = finished.contains("agent jobs") ? agentJobsIn : appState.agentJobs
+        let pausedPids = finished.contains("agent jobs") ? pausedIn : appState.pausedPids
+        let agentSessions = finished.contains("agent jobs") ? sessionsIn : appState.agentSessions
+        let chromeTabs = finished.contains("chrome") ? tabsIn : appState.chromeTabs
+        do {
             // electron depends on procs
             let electron = getElectronStats(processes: procs)
             let stats = self.appState.stats
 
-            DispatchQueue.main.async {
+            do {
                 if gpu?.allocatedMB != self.appState.gpuMemory?.allocatedMB {
                     self.appState.gpuMemory = gpu
                 }
@@ -234,6 +300,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 self.appState.processes = procs
                 if agentJobs != self.appState.agentJobs { self.appState.agentJobs = agentJobs }
                 if pausedPids != self.appState.pausedPids { self.appState.pausedPids = pausedPids }
+                if agentSessions != self.appState.agentSessions { self.appState.agentSessions = agentSessions }
+                if chromeTabs != self.appState.chromeTabs { self.appState.chromeTabs = chromeTabs }
                 self.appState.zombies = zombies
                 self.notifyNewZombies(zombies)
                 self.appState.dockerStats = docker
@@ -257,7 +325,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     self.lastSnapshotTime = Date()
 
                     // Timeline: record snapshot and detect events
-                    self.timelineStore.recordSnapshot(stats: stats, topProcess: procs.first)
+                    self.timelineStore.recordSnapshot(stats: stats, topProcess: procs.first,
+                                                      diskFreeMB: currentDiskStatus()?.freeMB)
+                    self.refreshTimelineChart()
                     self.timelineStore.detectEvents(stats: stats, dockerRunning: docker?.isRunning ?? false)
                 }
 
@@ -432,9 +502,82 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
             }
 
+        case .suspendIdleTabs:
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let msg: String
+                if let tabs = ChromeBridge.listTabs() {
+                    let idle = TabSuspend.candidates(tabs)
+                    if idle.isEmpty {
+                        msg = "No idle tabs: every tab was used in the last \(TabSuspend.idleText(TabSuspend.defaultIdleSec))"
+                    } else {
+                        let before = getChromeStats()?.totalMemoryMB ?? 0
+                        let r = ChromeBridge.discard(idle)
+                        let after = TabSuspend.settledChromeMB() ?? before
+                        msg = "Suspended \(r.done) tabs. Chrome uses \(formatMB(max(0, before - after))) less. History stays; a click reloads a tab."
+                        appendGuardrailLog("Suspended \(r.done) idle Chrome tabs from the popover (\(r.failed) refused)")
+                    }
+                } else {
+                    msg = "Chrome is not connected. Set up tab suspend from the Chrome row."
+                }
+                DispatchQueue.main.async {
+                    self?.appState.pauseMessage = msg
+                    self?.refreshData()
+                }
+            }
+
+        case .setupChromeTabs:
+            popover.performClose(nil)
+            do {
+                try ChromeSetup.install()
+                let dir = ChromeExtension.extensionDir.path
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(dir, forType: .string)
+                if UserPrompt.confirm(
+                    title: "Load the DevPulse Tabs extension",
+                    message: "1. In chrome://extensions, turn on Developer mode (top right).\n2. Click \u{201C}Load unpacked\u{201D}, press Cmd-Shift-G, paste (the folder path is on the clipboard) and click Select.\n\nThe extension has no site access and cannot read pages. It lets DevPulse suspend tabs you do not use, with Chrome\u{2019}s own discard: history stays.",
+                    action: "Open Chrome"
+                ) {
+                    CLI.openExtensionsPage()
+                }
+            } catch {
+                appState.pauseMessage = "Tab suspend setup failed: \(error.localizedDescription)"
+            }
+
+        case .endAgentSessions(let chosen, let idleOnly):
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let sessions = AgentRoom.stillToEnd(chosen, now: getAgentSessionUsage(), idleOnly: idleOnly)
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    guard !sessions.isEmpty else {
+                        self.appState.pauseMessage = "Ended nothing: the sessions work again or are gone"
+                        self.refreshData()
+                        return
+                    }
+                    let text = AgentRoom.endConfirmText(sessions)
+                    guard UserPrompt.confirm(title: text.title, message: text.message,
+                                             action: sessions.count == 1 ? "End session" : "End sessions") else { return }
+                    let pids = sessions.flatMap(\.pids)
+                    let names = sessions.map(AgentRoom.title).joined(separator: ", ")
+                    appendGuardrailLog("Ended agent sessions from the popover: \(names)")
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        terminateThenKill(pids)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.refreshData() }
+                    }
+                }
+            }
+
         case .showReport:
             popover.performClose(nil)
             showRAMReport()
+
+        case .removeWorktrees:
+            popover.performClose(nil)
+            removeWorktrees()
+
+        case .showChurn:
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("devpulse churn", forType: .string)
+            appState.lastGuardrailEvent = "Copied \"devpulse churn\": paste it in a terminal to see which folders change most"
 
         case .showTimeline:
             popover.performClose(nil)
@@ -462,7 +605,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 try? p.run()
             }
 
+        case .restartHungDocker:
+            let alert = NSAlert()
+            alert.messageText = "Restart Docker Desktop?"
+            alert.informativeText = "Docker Desktop does not answer. A hung app that watches files can make fseventsd keep its events in memory. "
+                + "DevPulse asks Docker Desktop to quit. If it does not quit in 60 seconds, DevPulse stops its processes. Then it starts Docker Desktop again. Running containers stop."
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: "Restart Docker Desktop")
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            appendGuardrailLog("User chose: restart hung Docker Desktop")
+            restartDockerVM { [weak self] _, message in
+                notifyUser(title: "Docker Desktop", body: message)
+                self?.appState.lastGuardrailEvent = message
+                self?.refreshData()
+            }
+
         case .restartDockerVM:
+            guard UserPrompt.confirm(
+                title: "Restart Docker Desktop?",
+                message: "DevPulse asks Docker Desktop to quit. If it does not quit in 60 seconds, DevPulse stops its processes. Then it starts Docker Desktop again. Running containers stop.",
+                action: "Restart Docker Desktop"
+            ) else { return }
             restartDockerVM { [weak self] success, message in
                 if success { self?.refreshData() }
             }
@@ -712,9 +876,15 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.refreshData() }
             }
 
+        case .showAgentSession(let s):
+            SessionLink.show(s)
+
         case .cleanArtifacts(let artifacts):
+            let text = devArtifactCleanText(artifacts)
+            guard UserPrompt.confirm(title: text.title, message: text.message, action: "Delete") else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                _ = cleanDevArtifacts(artifacts)
+                let busy = WorktreeScanner.processWorkingFolders() ?? []
+                _ = cleanDevArtifacts(devArtifactsNotInUse(artifacts, workingFolders: busy))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
             }
 
@@ -808,9 +978,60 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         babysitPanel = panel
     }
 
+    // MARK: - Worktrees
+
+    /// Confirm, then remove the worktrees that can go and thin the local
+    /// snapshots. Runs from a click in the popover.
+    private func removeWorktrees() {
+        let watch = diskWatch
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let report = WorktreeScanner.cached(maxAge: 3600)
+            let snapshots = localSnapshotCount()
+            DispatchQueue.main.async {
+                guard let self = self, !report.removable.isEmpty else { return }
+                let byRepo = Dictionary(grouping: report.removable, by: { ($0.repo as NSString).lastPathComponent })
+                    .map { "\($0.key) \($0.value.count)" }.sorted().joined(separator: ", ")
+                var msg = "Remove \(report.removable.count) worktrees (\(formatMB(report.removableMB))): \(byRepo).\n\n"
+                msg += "Each one is merged or idle, with all work in commits. The branches stay: only the checkout folders go. Ignored files other than caches and build output match the main checkout. DevPulse checks each one again just before it goes."
+                if snapshots > 0 {
+                    msg += "\n\nDevPulse also thins the Time Machine local snapshots, so that the space comes back now. The backups on your backup disk stay."
+                }
+                guard UserPrompt.confirm(title: "Remove old worktrees?", message: msg,
+                                         action: "Remove \(report.removable.count) Worktrees") else { return }
+                DispatchQueue.global(qos: .userInitiated).async {
+                    let r = WorktreeCleaner.clean(report)
+                    let thinned = snapshots > 0 && !r.removed.isEmpty && thinLocalSnapshots()
+                    var text = "Removed \(r.removed.count) worktrees (\(formatMB(r.freedMB)))"
+                    if !r.failed.isEmpty { text += ", kept \(r.failed.count) (changed files or in use)" }
+                    if thinned { text += ", local snapshots thinned" }
+                    appendGuardrailLog("User chose clean — \(text)")
+                    notifyUser(title: "Worktrees removed", body: text + ".")
+                    watch.rescanWorktrees()
+                    DispatchQueue.main.async { self.appState.lastGuardrailEvent = text }
+                }
+            }
+        }
+    }
+
     // MARK: - Timeline Panel
 
     private var timelinePanel: NSPanel?
+    private let timelineQueue = DispatchQueue(label: "devpulse.timeline", qos: .utility)
+
+    /// Read the last 24 hours and the guardrail events for the chart.
+    func refreshTimelineChart() {
+        // The SQLite connection is used on the main thread only.
+        dispatchPrecondition(condition: .onQueue(.main))
+        let points = timelineStore.getSnapshots(hours: 24)
+        let ram = appState.stats.totalGB
+        timelineQueue.async { [weak self] in
+            let marks = GuardrailLogEvents.load(since: Date().addingTimeInterval(-24 * 3600))
+            let data = TimelineChartData.build(points: points, marks: marks, totalRAMGB: ram)
+            DispatchQueue.main.async {
+                if self?.appState.timelineChart != data { self?.appState.timelineChart = data }
+            }
+        }
+    }
 
     private func showTimelinePanel() {
         if let existing = timelinePanel {
@@ -820,32 +1041,16 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 600, height: 500),
+            contentRect: NSRect(x: 0, y: 0, width: 720, height: 600),
             styleMask: [.titled, .closable, .resizable, .utilityWindow],
             backing: .buffered,
             defer: false
         )
-        panel.title = "DevPulse Memory Timeline"
+        panel.title = "DevPulse Timeline"
         panel.isFloatingPanel = true
         panel.center()
-
-        let scrollView = NSScrollView(frame: panel.contentView!.bounds)
-        scrollView.autoresizingMask = [.width, .height]
-        scrollView.hasVerticalScroller = true
-
-        let textView = NSTextView(frame: scrollView.bounds)
-        textView.isEditable = false
-        textView.isSelectable = true
-        textView.autoresizingMask = [.width]
-        textView.textContainerInset = NSSize(width: 20, height: 20)
-        textView.backgroundColor = .textBackgroundColor
-        textView.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-
-        let timelineText = timelineStore.exportAsText(hours: 24)
-        textView.string = timelineText
-
-        scrollView.documentView = textView
-        panel.contentView = scrollView
+        refreshTimelineChart()
+        panel.contentView = NSHostingView(rootView: TimelinePanelView(state: appState))
         panel.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
         timelinePanel = panel
@@ -974,5 +1179,27 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         return result
+    }
+}
+
+/// The names of refresh tasks that run now. Thread-safe.
+final class RefreshTasks {
+    private let lock = NSLock()
+    private var names = Set<String>()
+
+    /// False when the task from an earlier refresh still runs.
+    func begin(_ name: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return names.insert(name).inserted
+    }
+
+    func end(_ name: String) {
+        lock.lock(); defer { lock.unlock() }
+        names.remove(name)
+    }
+
+    var running: Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        return names
     }
 }

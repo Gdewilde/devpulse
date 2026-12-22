@@ -50,6 +50,111 @@ enum PressurePlanner {
         let canSignal: Bool
         let hardProtected: Bool
         let softProtected: Bool
+        /// Set when the candidate is a choice of idle agent CLI sessions, not
+        /// the whole group. The prompt names each one.
+        var agentSessions: [AgentSessionUsage] = []
+        /// Sessions of this kind that keep running after the kill.
+        var agentSessionsKept: Int = 0
+    }
+
+    // MARK: Agent CLI sessions
+
+    /// One agent CLI session (Claude Code, Codex…) and its process tree.
+    struct AgentSessionUsage: Equatable {
+        let pid: Int32
+        let kind: String
+        let label: String
+        /// The session and its descendants.
+        let pids: [Int32]
+        let memoryMB: Int
+        /// Recent CPU of the whole tree, as `ps` reports it.
+        let cpuPercent: Double
+        /// Seconds since the session last did work. nil: unknown.
+        let idleSec: Int?
+        /// The session name Claude Code shows ("File cleanup"). nil: unknown.
+        var name: String? = nil
+        /// Claude Code's own status: "busy", "idle", "shell", "waiting"…
+        var status: String? = nil
+        /// The Orca terminal that runs the session (see SessionLink).
+        var orcaHandle: String? = nil
+        var orcaTitle: String? = nil
+        /// The folder the session works in. nil: unknown.
+        var cwd: String? = nil
+    }
+
+    /// The group names `getTopProcesses` gives agent CLIs.
+    static func agentKind(forGroup name: String) -> String? {
+        if name == "Claude CLI" { return "claude" }
+        return AgentCLI.names.contains(name) ? name : nil
+    }
+
+    static let busyCPUPercent = 5.0
+    static let busyIdleSec = 600
+
+    /// A session that works, or may work, is never offered: on 21 Dec 2026 one
+    /// "Kill Claude CLI" answer ended all 20 sessions, the working ones too.
+    static func isBusy(_ s: AgentSessionUsage) -> Bool {
+        if s.cpuPercent >= busyCPUPercent { return true }
+        guard let idle = s.idleSec else { return true }
+        return idle < busyIdleSec
+    }
+
+    /// The idle sessions to offer, largest first, until together they free
+    /// `reliefMB`. At most `maxCount`, and at least one session of the kind
+    /// always keeps running. Empty when none is idle.
+    static func idleSessionsToEnd(
+        _ sessions: [AgentSessionUsage], reliefMB: Int, maxCount: Int = 5
+    ) -> [AgentSessionUsage] {
+        var out: [AgentSessionUsage] = []
+        var freed = 0
+        for s in sessions.filter({ !isBusy($0) }).sorted(by: { $0.memoryMB > $1.memoryMB }) {
+            guard out.count < maxCount, freed < reliefMB else { break }
+            out.append(s)
+            freed += s.memoryMB
+        }
+        if !out.isEmpty && out.count == sessions.count { out.removeLast() }
+        return out
+    }
+
+    /// Replace each agent CLI group with a candidate for its idle sessions
+    /// only, or drop the group when none is idle. Other candidates stay.
+    static func replacingAgentGroups(
+        _ candidates: [Candidate], sessions: [AgentSessionUsage], totalRAMMB: Int
+    ) -> [Candidate] {
+        candidates.compactMap { c in
+            guard let kind = agentKind(forGroup: c.name) else { return c }
+            let ofKind = sessions.filter { $0.kind == kind }
+            let chosen = idleSessionsToEnd(ofKind, reliefMB: minimumReliefMB(totalRAMMB: totalRAMMB))
+            guard !chosen.isEmpty else { return nil }
+            let noun = chosen.count == 1 ? "session" : "sessions"
+            var out = Candidate(
+                name: c.name,
+                displayName: "\(chosen.count) idle \(agentTitle(kind)) \(noun)",
+                memoryMB: chosen.reduce(0) { $0 + $1.memoryMB },
+                pids: chosen.flatMap(\.pids),
+                appBundleName: nil,
+                canSignal: c.canSignal,
+                hardProtected: c.hardProtected,
+                softProtected: c.softProtected
+            )
+            out.agentSessions = chosen
+            out.agentSessionsKept = ofKind.count - chosen.count
+            return out
+        }
+    }
+
+    static func agentTitle(_ kind: String) -> String {
+        switch kind {
+        case "claude": return "Claude Code"
+        case "codex": return "Codex"
+        case "gemini": return "Gemini CLI"
+        default: return kind
+        }
+    }
+
+    /// "3 h", "45 min"
+    static func idleText(_ sec: Int) -> String {
+        sec >= 3600 ? "\(sec / 3600) h" : "\(max(1, sec / 60)) min"
     }
 
     enum Recommendation: Equatable {
@@ -85,6 +190,24 @@ enum PressurePlanner {
             out[name] = max(out[name] ?? 0, mb)
         }
         return out
+    }
+
+    // MARK: Swap room
+
+    /// The least room swap needs to stay safe: free swap plus free space on
+    /// the disk that holds the swap files.
+    static func swapRoomFloorMB(totalRAMMB: Int) -> Int {
+        max(16 * 1024, totalRAMMB / 4)
+    }
+
+    /// True when swap is about to run out. macOS grows swap in files on the
+    /// boot disk, so a full disk stops it. The kernel can still report only
+    /// "warning" pressure at this point, and the next step is the macOS
+    /// "Your system has run out of application memory" dialog.
+    static func swapRoomIsLow(swapUsedMB: Int, swapTotalMB: Int, diskFreeMB: Int, totalRAMMB: Int) -> Bool {
+        guard swapUsedMB >= 4096 else { return false }
+        let room = max(0, swapTotalMB - swapUsedMB) + max(0, diskFreeMB)
+        return room < swapRoomFloorMB(totalRAMMB: totalRAMMB)
     }
 
     /// Minimum memory a kill must free to be worth the lost work.
@@ -143,6 +266,17 @@ enum PressurePlanner {
     }
 }
 
+/// Free space on the disk that holds the swap files, in MB.
+func swapDiskFreeMB() -> Int? {
+    for path in ["/System/Volumes/VM", "/"] {
+        if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: path),
+           let free = (attrs[.systemFreeSize] as? NSNumber)?.int64Value {
+            return Int(free / 1_048_576)
+        }
+    }
+    return nil
+}
+
 /// The memory footprint of each known daemon, in MB. `ps` RSS is wrong for
 /// a leaking daemon: under pressure the kernel compresses and swaps out its
 /// idle pages, so RSS shows 20 GB while the footprint is 54 GB. DevPulse
@@ -157,6 +291,7 @@ func daemonFootprintsMB() -> [String: Int] {
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
         guard (try? p.run()) != nil else { return [] }
+        killAfter(p, seconds: 5)
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
         return String(decoding: data, as: UTF8.self).split(separator: "\n").map(String.init)
@@ -170,6 +305,7 @@ func daemonFootprintsMB() -> [String: Int] {
     top.standardOutput = pipe
     top.standardError = FileHandle.nullDevice
     guard (try? top.run()) != nil else { return [:] }
+    killAfter(top, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     top.waitUntilExit()
     return PressurePlanner.parseDaemonFootprints(String(decoding: data, as: UTF8.self))

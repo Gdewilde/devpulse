@@ -60,6 +60,11 @@ if [[ -f "$LOCAL_MODELS_JSON" ]]; then
     cp "$LOCAL_MODELS_JSON" "$APP_BUNDLE/Contents/Resources/models.json"
 fi
 
+# The DevPulse Tabs Chrome extension. `devpulse chrome setup` copies it to
+# ~/Library/Application Support/DevPulse/ChromeExtension for "Load unpacked".
+rm -rf "$APP_BUNDLE/Contents/Resources/ChromeExtension"
+cp -R "$SRC_DIR/Resources/ChromeExtension" "$APP_BUNDLE/Contents/Resources/ChromeExtension"
+
 # Create Info.plist
 cat > "$APP_BUNDLE/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -106,7 +111,9 @@ fi
 
 # Install locally
 echo "Installing to ${INSTALL_PATH}..."
-killall DevPulse 2>/dev/null || true
+# Quit only the menu bar app: its command line has no arguments. A plain
+# killall would also end CLI runs (devpulse dupes, devpulse watch).
+pkill -fx "${INSTALL_PATH}/Contents/MacOS/DevPulse" 2>/dev/null || true
 sleep 0.5
 rm -rf "$INSTALL_PATH"
 cp -r "$APP_BUNDLE" "$INSTALL_PATH"

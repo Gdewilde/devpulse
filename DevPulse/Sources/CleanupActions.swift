@@ -209,6 +209,7 @@ func scanDockerCache() -> DockerCacheScan {
     whichProc.standardOutput = whichPipe
     whichProc.standardError = FileHandle.nullDevice
     do { try whichProc.run() } catch { return DockerCacheScan(buildCacheMB: 0, danglingImagesMB: 0, totalMB: 0, available: false) }
+    killAfter(whichProc, seconds: 5)
     whichProc.waitUntilExit()
     guard whichProc.terminationStatus == 0 else {
         return DockerCacheScan(buildCacheMB: 0, danglingImagesMB: 0, totalMB: 0, available: false)
@@ -225,6 +226,9 @@ func scanDockerCache() -> DockerCacheScan {
     do { try proc.run() } catch {
         return DockerCacheScan(buildCacheMB: 0, danglingImagesMB: 0, totalMB: 0, available: true)
     }
+    // A stuck Docker Desktop makes `docker system df` wait for ever (seen on
+    // 20 Dec 2026: 9 minutes and counting). Give up after 10 seconds.
+    terminateAfter(proc, seconds: 10)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
 
@@ -270,6 +274,7 @@ func purgeDockerBuildCache() -> CleanupResult {
 
     do {
         try proc.run()
+        terminateAfter(proc, seconds: 300)
         proc.waitUntilExit()
     } catch {
         return CleanupResult(action: "Docker Cache", freedMB: 0, detail: "Failed to run docker builder prune", success: false)
@@ -455,6 +460,27 @@ func scanDevArtifacts() -> DevArtifactScan {
     )
 }
 
+/// The confirm for the popover clean: what goes, and how big.
+func devArtifactCleanText(_ artifacts: [DevArtifact]) -> (title: String, message: String) {
+    let mb = artifacts.reduce(0) { $0 + $1.sizeMB }
+    let lines = artifacts.sorted { $0.sizeMB > $1.sizeMB }.prefix(8).map {
+        "• \(formatMB($0.sizeMB))  \(($0.path as NSString).abbreviatingWithTildeInPath)"
+    }
+    let more = artifacts.count > 8 ? "\n• and \(artifacts.count - 8) more" : ""
+    let title = artifacts.count == 1 ? "Delete \(artifacts[0].category) (\(formatMB(mb)))?"
+                                     : "Delete \(artifacts.count) folders (\(formatMB(mb)))?"
+    return (title, lines.joined(separator: "\n") + more
+            + "\n\nThis deletes them for real. A tool fills a cache again, and node_modules needs an install. A folder that a running process works in is kept.")
+}
+
+/// Artifacts that a running process does not work in.
+func devArtifactsNotInUse(_ artifacts: [DevArtifact], workingFolders: [String]) -> [DevArtifact] {
+    artifacts.filter { a in
+        let project = (a.path as NSString).deletingLastPathComponent
+        return !workingFolders.contains { $0 == a.path || $0.hasPrefix(a.path + "/") || $0 == project }
+    }
+}
+
 func cleanDevArtifacts(_ artifacts: [DevArtifact]) -> CleanupResult {
     let fm = FileManager.default
     var freedMB = 0
@@ -470,6 +496,7 @@ func cleanDevArtifacts(_ artifacts: [DevArtifact]) -> CleanupResult {
         }
     }
 
+    appendGuardrailLog("Popover clean — \(cleaned) of \(artifacts.count) dev artifact folders, \(formatMB(freedMB)) freed: \(artifacts.prefix(5).map(\.path).joined(separator: ", "))")
     return CleanupResult(
         action: "Dev Artifacts",
         freedMB: freedMB,
@@ -523,6 +550,11 @@ func scanAllCleanups() -> CleanupScanResult {
 
 // MARK: - Helpers
 
+/// Stop `proc` if it still runs after `seconds`.
+func terminateAfter(_ proc: Process, seconds: Double) {
+    killAfter(proc, seconds: seconds)
+}
+
 /// Parse Docker size strings like "2.5GB", "500MB", "1.2GB (30%)"
 private func parseDockerSize(_ s: String) -> Int {
     // Strip the reclaimable percentage if present: "1.2GB (30%)" → "1.2GB"
@@ -549,6 +581,7 @@ private func duSizeKB(_ path: String) -> Int {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return 0 }
+    killAfter(proc, seconds: 600)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return 0 }

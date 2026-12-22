@@ -220,6 +220,7 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
 
     do {
         try proc.run()
+        killAfter(proc, seconds: 15)
     } catch {
         return []
     }
@@ -359,6 +360,7 @@ func getInactiveDevServers() -> [InactiveServerGroup] {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return [] }
@@ -435,6 +437,7 @@ private func getOpenIDEProjects() -> Set<String> {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return projects }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return projects }
@@ -527,6 +530,7 @@ private func directorySize(_ path: String) -> Int {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return 0 }
+    killAfter(proc, seconds: 600)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return 0 }
@@ -587,6 +591,7 @@ func getChromeStats() -> ChromeStats? {
 
     do {
         try tabScript.run()
+        killAfter(tabScript, seconds: 15)
         let data = tabPipe.fileHandleForReading.readDataToEndOfFile()
         tabScript.waitUntilExit()
         if let output = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) {
@@ -607,6 +612,7 @@ func getChromeStats() -> ChromeStats? {
     psProc.standardError = FileHandle.nullDevice
 
     do { try psProc.run() } catch { return nil }
+    killAfter(psProc, seconds: 15)
     let psData = psPipe.fileHandleForReading.readDataToEndOfFile()
     psProc.waitUntilExit()
     guard let psOutput = String(data: psData, encoding: .utf8) else { return nil }
@@ -674,8 +680,14 @@ struct DockerStats {
     let containerCount: Int      // Number of running containers
     let isRunning: Bool          // Whether Docker Desktop is running
     let isIdle: Bool             // Running but no containers
+    /// False when `docker stats` gave no numbers. Then the container
+    /// numbers are unknown: not idle, and no waste.
+    var statsKnown: Bool = true
+    /// True when `docker stats` did not answer in 5 s, or calls are paused
+    /// after such a hang. (A missing docker CLI is not this.)
+    var notAnswering: Bool = false
 
-    var wasteMB: Int { max(vmMemoryMB - containerMemoryMB, 0) }
+    var wasteMB: Int { statsKnown ? max(vmMemoryMB - containerMemoryMB, 0) : 0 }
 
     var wasteFormatted: String {
         let mb = wasteMB
@@ -702,6 +714,7 @@ func getDockerStats() -> DockerStats? {
     psProc.standardError = FileHandle.nullDevice
 
     do { try psProc.run() } catch { return nil }
+    killAfter(psProc, seconds: 15)
     let psData = psPipe.fileHandleForReading.readDataToEndOfFile()
     psProc.waitUntilExit()
     guard let psOutput = String(data: psData, encoding: .utf8) else { return nil }
@@ -734,21 +747,32 @@ func getDockerStats() -> DockerStats? {
     // Step 2: Query docker stats for actual container memory usage
     var containerMemoryMB = 0
     var containerCount = 0
+    var statsKnown = false
 
+    // When Docker Desktop hangs, `docker stats` never ends. On 21 Dec 2026
+    // DevPulse had 129 of them open, one more every 15 s. So: a 5 s limit,
+    // and after a hang no new call for 5 minutes.
     let dockerPipe = Pipe()
     let dockerProc = Process()
-    dockerProc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    dockerProc.arguments = ["docker", "stats", "--no-stream", "--format", "{{.MemUsage}}"]
+    // A GUI app gets PATH=/usr/bin:/bin:/usr/sbin:/sbin, without docker.
+    var notAnswering = DockerStatsGate.isPaused
+    dockerProc.executableURL = URL(fileURLWithPath: dockerCLIPath() ?? "/usr/bin/false")
+    dockerProc.arguments = ["stats", "--no-stream", "--format", "{{.MemUsage}}"]
     dockerProc.standardOutput = dockerPipe
     dockerProc.standardError = FileHandle.nullDevice
 
     do {
+        guard DockerStatsGate.mayCall() else { throw CocoaError(.featureUnsupported) }
         try dockerProc.run()
+        killAfter(dockerProc, seconds: 5) { DockerStatsGate.hung() }
         let dockerData = dockerPipe.fileHandleForReading.readDataToEndOfFile()
         dockerProc.waitUntilExit()
+        // A timeout calls hung(), which sets the pause, whatever the exit.
+        if dockerProc.terminationReason == .uncaughtSignal || DockerStatsGate.isPaused { notAnswering = true }
 
         if dockerProc.terminationStatus == 0,
            let dockerOutput = String(data: dockerData, encoding: .utf8) {
+            statsKnown = true
             for line in dockerOutput.components(separatedBy: "\n") {
                 let trimmed = line.trimmingCharacters(in: .whitespaces)
                 guard !trimmed.isEmpty else { continue }
@@ -769,7 +793,9 @@ func getDockerStats() -> DockerStats? {
         containerMemoryMB: containerMemoryMB,
         containerCount: containerCount,
         isRunning: true,
-        isIdle: containerCount == 0
+        isIdle: statsKnown && containerCount == 0,
+        statsKnown: statsKnown,
+        notAnswering: notAnswering && !statsKnown
     )
 }
 
@@ -795,37 +821,104 @@ private func parseMemoryString(_ s: String) -> Int {
 /// Containers will restart automatically after the VM reboots.
 func restartDockerVM(completion: @escaping (Bool, String) -> Void) {
     DispatchQueue.global(qos: .userInitiated).async {
-        // Quit Docker Desktop gracefully
-        let quitScript = "tell application \"Docker\" to quit"
-        let quitProc = Process()
-        quitProc.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        quitProc.arguments = ["-e", quitScript]
-        quitProc.standardOutput = FileHandle.nullDevice
-        quitProc.standardError = FileHandle.nullDevice
-        try? quitProc.run()
-        quitProc.waitUntilExit()
+        let r = restartDockerDesktop()
+        DispatchQueue.main.async { completion(r.ok, r.message) }
+    }
+}
 
-        // Wait for Docker to fully stop
-        Thread.sleep(forTimeInterval: 5)
+/// The user's Docker Desktop processes (the app, its backend, the VM).
+/// com.docker.vmnetd runs as root and stays.
+func dockerDesktopPIDs() -> [pid_t] {
+    // pgrep -f matches the whole command line (a `tail -f` on a file in the
+    // bundle too): keep only processes whose executable is in the bundle.
+    runTool("/usr/bin/pgrep", ["-u", "\(getuid())", "-f", "/Applications/Docker.app/"])
+        .split(separator: "\n").compactMap { pid_t($0.trimmingCharacters(in: .whitespaces)) }
+        .filter { pid in
+            var buf = [CChar](repeating: 0, count: 4096)
+            guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return false }
+            return String(cString: buf).hasPrefix("/Applications/Docker.app/Contents/")
+        }
+}
 
-        // Relaunch Docker Desktop
-        let launchProc = Process()
-        launchProc.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        launchProc.arguments = ["-a", "Docker"]
-        launchProc.standardOutput = FileHandle.nullDevice
-        launchProc.standardError = FileHandle.nullDevice
-        do {
-            try launchProc.run()
-            launchProc.waitUntilExit()
-            DispatchQueue.main.async {
-                completion(true, "Docker VM restarted. Memory reclaimed.")
-            }
-        } catch {
-            DispatchQueue.main.async {
-                completion(false, "Failed to restart Docker Desktop")
-            }
+private let dockerRestartLock = NSLock()
+private var dockerRestartRunning = false
+
+/// Quit Docker Desktop and start it again. A hung Docker Desktop does not
+/// answer the quit request: after 60 s its processes get SIGTERM, then
+/// SIGKILL. Running containers stop. Blocks for up to 4 minutes.
+func restartDockerDesktop() -> (ok: Bool, message: String) {
+    // One restart at a time: a second click would quit the Docker that the
+    // first one starts.
+    dockerRestartLock.lock()
+    if dockerRestartRunning { dockerRestartLock.unlock(); return (false, "A Docker Desktop restart already runs.") }
+    dockerRestartRunning = true
+    dockerRestartLock.unlock()
+    defer { dockerRestartLock.lock(); dockerRestartRunning = false; dockerRestartLock.unlock() }
+
+    let quit = Process()
+    quit.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+    quit.arguments = ["-e", "tell application \"Docker\" to quit"]
+    quit.standardOutput = FileHandle.nullDevice
+    quit.standardError = FileHandle.nullDevice
+    if (try? quit.run()) != nil {
+        killAfter(quit, seconds: 20)
+        quit.waitUntilExit()
+    }
+
+    func waitGone(_ seconds: Int) -> Bool {
+        for _ in 0..<seconds {
+            if dockerDesktopPIDs().isEmpty { return true }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        return dockerDesktopPIDs().isEmpty
+    }
+
+    var forced = false
+    if !waitGone(60) {
+        forced = true
+        for pid in dockerDesktopPIDs() { kill(pid, SIGTERM) }
+        if !waitGone(10) {
+            for pid in dockerDesktopPIDs() { kill(pid, SIGKILL) }
+            _ = waitGone(5)
         }
     }
+    let how = forced ? "Docker Desktop did not quit, so DevPulse stopped it" : "Docker Desktop quit"
+    guard dockerDesktopPIDs().isEmpty else {
+        appendGuardrailLog("Docker restart failed: processes still run after SIGKILL")
+        return (false, "Docker Desktop still runs. Quit it in Activity Monitor.")
+    }
+
+    let open = Process()
+    open.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+    open.arguments = ["-a", "Docker"]
+    guard (try? open.run()) != nil else { return (false, "\(how), but it did not start again.") }
+    killAfter(open, seconds: 30)
+    open.waitUntilExit()
+    guard open.terminationStatus == 0 else {
+        appendGuardrailLog("Docker restart — \(how), but open -a Docker failed")
+        return (false, "\(how), but it did not start again. Start it from Applications.")
+    }
+
+    // Wait for the engine to answer (2 minutes at most).
+    var answers = false
+    if let docker = dockerCLIPath() {
+        for _ in 0..<12 {
+            Thread.sleep(forTimeInterval: 10)
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: docker)
+            p.arguments = ["version", "--format", "{{.Server.Version}}"]
+            p.standardOutput = FileHandle.nullDevice
+            p.standardError = FileHandle.nullDevice
+            guard (try? p.run()) != nil else { break }
+            killAfter(p, seconds: 5)
+            p.waitUntilExit()
+            if p.terminationStatus == 0 { answers = true; break }
+        }
+    }
+    DockerStatsGate.reset()
+    let msg = "\(how) and started again." + (answers ? " The engine answers." : " The engine does not answer yet.")
+    appendGuardrailLog("Docker restart — \(msg)")
+    return (true, msg)
 }
 
 /// Check if OrbStack is installed as a lighter Docker alternative.
@@ -953,6 +1046,7 @@ func launchdServicePids() -> Set<Int32> {
     proc.standardOutput = pipe
     proc.standardError = FileHandle.nullDevice
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     return parseLaunchctlListPids(String(decoding: data, as: UTF8.self))
@@ -988,6 +1082,7 @@ func getZombieProcesses() -> [ZombieGroup] {
     proc.standardError = FileHandle.nullDevice
 
     do { try proc.run() } catch { return [] }
+    killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
     guard let output = String(data: data, encoding: .utf8) else { return [] }
@@ -1135,4 +1230,54 @@ func getZombieProcesses() -> [ZombieGroup] {
             kind: key.kind
         )
     }.sorted { $0.totalMB > $1.totalMB }
+}
+
+/// Stops `docker stats` calls for a while after one hangs.
+/// The docker CLI: PATH first, then the places Docker Desktop installs it.
+func dockerCLIPath() -> String? {
+    let fm = FileManager.default
+    var dirs = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init)
+    dirs += ["/usr/local/bin", "/opt/homebrew/bin", NSHomeDirectory() + "/.docker/bin",
+             "/Applications/Docker.app/Contents/Resources/bin"]
+    return dirs.map { $0 + "/docker" }.first { fm.isExecutableFile(atPath: $0) }
+}
+
+enum DockerStatsGate {
+    private static let lock = NSLock()
+    private static var pauseUntil = Date.distantPast
+
+    static func mayCall() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date() >= pauseUntil
+    }
+
+    /// True while calls are paused after a hang: Docker Desktop does not answer.
+    static var isPaused: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return Date() < pauseUntil
+    }
+
+    static func hung() {
+        lock.lock(); defer { lock.unlock() }
+        pauseUntil = Date().addingTimeInterval(300)
+    }
+
+    static func reset() {
+        lock.lock(); defer { lock.unlock() }
+        pauseUntil = .distantPast
+    }
+}
+
+/// SIGTERM `proc` after `seconds`, and SIGKILL it 2 s later if it still
+/// runs. Calls `onTimeout` when it had to stop it.
+func killAfter(_ proc: Process, seconds: Double, onTimeout: (() -> Void)? = nil) {
+    DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + seconds) {
+        guard proc.isRunning else { return }
+        onTimeout?()
+        let pid = proc.processIdentifier
+        proc.terminate()
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
+            if proc.isRunning { kill(pid, SIGKILL) }
+        }
+    }
 }

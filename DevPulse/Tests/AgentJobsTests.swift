@@ -172,4 +172,14 @@ final class AgentJobsTests: XCTestCase {
         XCTAssertEqual(processName(fromArgs: "claude --resume"), "claude")
         XCTAssertEqual(processName(fromArgs: "/bin/zsh -c ls"), "zsh")
     }
+
+    /// `ps` pads the stat column, so the args field came with leading spaces.
+    /// "  /System/..." did not match the system-path filter, and Finder,
+    /// WindowServer and replayd were listed as detached agent jobs.
+    func testArgsHaveNoLeadingSpaces() {
+        let rows = parsePSTable("14317     1   501  72.0  21392       33:58 R    /usr/libexec/replayd\n")
+        XCTAssertEqual(rows.first?.args, "/usr/libexec/replayd")
+        let report = AgentJobAttribution.attribute(rows: rows, cwds: [:], userUID: 501, selfPid: 2)
+        XCTAssertTrue(report.detached.isEmpty)
+    }
 }
