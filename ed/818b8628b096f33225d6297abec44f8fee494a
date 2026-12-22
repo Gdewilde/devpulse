@@ -1,0 +1,28 @@
+README.md
+  s_5a35e74bf0edaf::t_4f9ea7f7804574 138
+DevPulse/Tests/DuplicatesTests.swift
+  s_5a35e74bf0edaf::t_4f9ea7f7804574 129-162
+DevPulse/Sources/OffenderLog.swift
+  s_5a35e74bf0edaf::t_4f9ea7f7804574 64
+DevPulse/Sources/ReplayKitWatch.swift
+  s_5a35e74bf0edaf::t_a2245a83f15afa 10-18
+  s_5a35e74bf0edaf::t_4f9ea7f7804574 32-34,58-121,123-124,150-151,153
+DevPulse/Sources/CLI+Doctor.swift
+  s_5a35e74bf0edaf::t_4f9ea7f7804574 121,123-124
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ed818b8628b096f33225d6297abec44f8fee494a",
+  "prompts": {},
+  "sessions": {
+    "s_5a35e74bf0edaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2db7831b-b54b-4691-94f0-1d6c891c800b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
