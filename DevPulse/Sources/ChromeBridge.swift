@@ -81,17 +81,20 @@ struct ChromeTab: Equatable {
     let audible: Bool
     let discarded: Bool
     let autoDiscardable: Bool
+    /// Restored after a restart and never opened: it has no process and
+    /// holds no memory, so suspending it frees nothing.
+    let unloaded: Bool
     /// When the tab was last used. nil: Chrome did not say.
     let lastAccessed: Date?
     /// The host (Chrome profile) the tab belongs to: its socket path.
     var host: String = ""
 
     init(id: Int, windowId: Int = 1, title: String = "", url: String, active: Bool = false, pinned: Bool = false,
-         audible: Bool = false, discarded: Bool = false, autoDiscardable: Bool = true,
+         audible: Bool = false, discarded: Bool = false, autoDiscardable: Bool = true, unloaded: Bool = false,
          lastAccessed: Date?, host: String = "") {
         self.id = id; self.windowId = windowId; self.title = title; self.url = url
         self.active = active; self.pinned = pinned; self.audible = audible; self.discarded = discarded
-        self.autoDiscardable = autoDiscardable; self.lastAccessed = lastAccessed; self.host = host
+        self.autoDiscardable = autoDiscardable; self.unloaded = unloaded; self.lastAccessed = lastAccessed; self.host = host
     }
 
     init?(json d: [String: Any], host: String) {
@@ -106,6 +109,7 @@ struct ChromeTab: Equatable {
                   audible: d["audible"] as? Bool ?? false,
                   discarded: d["discarded"] as? Bool ?? false,
                   autoDiscardable: d["autoDiscardable"] as? Bool ?? true,
+                  unloaded: (d["status"] as? String) == "unloaded",
                   lastAccessed: ms > 0 ? Date(timeIntervalSince1970: ms / 1000) : nil,
                   host: host)
     }
@@ -117,10 +121,11 @@ enum TabSuspend {
 
     /// The tabs to suspend, longest unused first. Never the tab you see in a
     /// window, a pinned tab, a tab that plays sound, a tab you told Chrome to
-    /// keep, or a page that is not a web page (chrome://, file:).
+    /// keep, a tab that is not loaded (it holds no memory), or a page that is
+    /// not a web page (chrome://, file:).
     static func candidates(_ tabs: [ChromeTab], now: Date = Date(), idleSec: Int = defaultIdleSec) -> [ChromeTab] {
         tabs.filter { t in
-            guard !t.active, !t.pinned, !t.audible, !t.discarded, t.autoDiscardable,
+            guard !t.active, !t.pinned, !t.audible, !t.discarded, !t.unloaded, t.autoDiscardable,
                   t.url.hasPrefix("http://") || t.url.hasPrefix("https://"),
                   let last = t.lastAccessed else { return false }
             return now.timeIntervalSince(last) >= Double(idleSec)
@@ -134,6 +139,23 @@ enum TabSuspend {
     static func estimateMB(count: Int, liveTabs: Int, rendererMB: Int) -> Int {
         guard count > 0, liveTabs > 0, rendererMB > 0 else { return 0 }
         return min(rendererMB * 9 / 10, rendererMB * count / liveTabs)
+    }
+
+    /// Tabs that hold a process: not suspended and not unloaded.
+    static func loadedCount(_ tabs: [ChromeTab]) -> Int {
+        tabs.filter { !$0.discarded && !$0.unloaded }.count
+    }
+
+    /// Chrome's memory a few seconds after a suspend. Chrome needs some
+    /// seconds to end the processes of discarded tabs: measure every 2 s for
+    /// `seconds` and take the lowest value.
+    static func settledChromeMB(seconds: Int = 10) -> Int? {
+        var low: Int? = nil
+        for _ in 0..<max(1, seconds / 2) {
+            Thread.sleep(forTimeInterval: 2)
+            if let mb = getChromeStats()?.totalMemoryMB { low = min(low ?? mb, mb) }
+        }
+        return low
     }
 
     static func idleText(_ idleSec: Int) -> String {

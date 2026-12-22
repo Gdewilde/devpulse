@@ -8,9 +8,9 @@ final class ChromeBridgeTests: XCTestCase {
 
     private func tab(_ id: Int, idleMin: Double?, url: String = "https://example.com/\(UUID().uuidString)",
                      active: Bool = false, pinned: Bool = false, audible: Bool = false,
-                     discarded: Bool = false, keep: Bool = false) -> ChromeTab {
+                     discarded: Bool = false, keep: Bool = false, unloaded: Bool = false) -> ChromeTab {
         ChromeTab(id: id, url: url, active: active, pinned: pinned, audible: audible, discarded: discarded,
-                  autoDiscardable: !keep, lastAccessed: idleMin.map { now.addingTimeInterval(-$0 * 60) })
+                  autoDiscardable: !keep, unloaded: unloaded, lastAccessed: idleMin.map { now.addingTimeInterval(-$0 * 60) })
     }
 
     // MARK: Framing
@@ -117,5 +117,17 @@ final class ChromeBridgeTests: XCTestCase {
             let bytes = (try? JSONSerialization.data(withJSONObject: OneTabImport.json(b)))?.count ?? 0
             XCTAssertLessThan(bytes, 60_000)
         }
+    }
+
+    /// 22 Dec 2026: after a Chrome restart, 149 restored tabs were never
+    /// opened. They had no process, so suspending them freed 0 MB while
+    /// DevPulse said "about 2.0 GB". Unloaded tabs are not idle tabs.
+    func testUnloadedTabsAreNotSuspendedOrCounted() {
+        let tabs = [tab(1, idleMin: 300), tab(2, idleMin: 300, unloaded: true), tab(3, idleMin: 300, discarded: true)]
+        XCTAssertEqual(TabSuspend.candidates(tabs, now: now).map(\.id), [1])
+        XCTAssertEqual(TabSuspend.loadedCount(tabs), 1)
+        let t = ChromeTab(json: ["id": 4, "url": "https://a.b", "status": "unloaded", "lastAccessed": 1.0], host: "")
+        XCTAssertEqual(t?.unloaded, true)
+        XCTAssertEqual(ChromeTab(json: ["id": 5, "url": "https://a.b", "status": "complete"], host: "")?.unloaded, false)
     }
 }
