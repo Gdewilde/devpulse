@@ -9,7 +9,7 @@ The current release (v1.7.0) is not notarized. On first launch, right-click DevP
 
 <!-- TODO: screenshot. No image exists in this repo yet. Add the popover under memory pressure here. -->
 
-Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pause/resume and `devpulse budget`.
+Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pause/resume, `devpulse budget`, disk and worktree cleanup, and suspend for idle Chrome tabs.
 
 **Website:** [devpulse.sh](https://devpulse.sh)
 
@@ -36,8 +36,8 @@ Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pau
 **Zombie Hunter**
 - Detects orphaned dev processes (node, tsserver, LSPs, build tools)
 - Stale LSP and file watcher detection
-- Per-project zombie grouping with one-click kill
-- Background auto-optimizer (opt-in, off by default): stops zombie processes every 5 minutes without asking, only after you turn it on
+- Per-project zombie grouping with a Kill button; it asks before it kills
+- Background auto-optimizer: looks for zombie processes every 5 minutes and asks before it kills them (see Auto-Optimizer Agent)
 - Desktop notifications for new zombie detections
 
 **"Do I Need a New Mac?"**
@@ -72,14 +72,14 @@ Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pau
 - Project attribution (which project is using :3000?)
 - Detects conflicts — multiple processes on the same port
 - Flags system conflicts (AirPlay Receiver on :5000)
-- One-click kill to free a port
+- Kill button to free a port; it asks first
 
 **Dev Disk Usage**
 - Scans node_modules with staleness detection (last modified vs project activity)
 - Homebrew, Cargo, Gradle, pip, CocoaPods, npm, Yarn, pnpm, Bun caches
 - Ollama model files and HuggingFace cache
 - Per-category breakdown with total disk consumed
-- One-click cleanup of stale artifacts
+- Cleanup of stale artifacts; it asks first and shows the size and the folders
 
 **Session Profiles**
 - Auto-detects your current workspace (Frontend, Backend, Full Stack, etc.)
