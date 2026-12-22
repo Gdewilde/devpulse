@@ -69,8 +69,9 @@ enum QuarantineRules {
 
     /// Why `path` cannot go to the quarantine, or nil when it can. Names are
     /// compared without case, as the disk does.
-    /// `workingFolders`: the current folders of running processes.
-    static func refusal(path: String, home: String, workingFolders: [String]) -> String? {
+    /// `workingFolders`: the current folders of running processes. Nil when
+    /// they are unknown: then every path counts as in use.
+    static func refusal(path: String, home: String, workingFolders: [String]?) -> String? {
         guard path.hasPrefix("/"), !path.contains("/../"), !path.hasSuffix("/..") else {
             return "not a full path"
         }
@@ -87,6 +88,7 @@ enum QuarantineRules {
         if parts.contains(".ssh") || parts.contains(".gnupg") || rel.lowercased().hasPrefix("library/keychains") {
             return "it holds keys"
         }
+        guard let workingFolders else { return "DevPulse cannot see which folders are in use (lsof gave no answer)" }
         if let busy = workingFolders.first(where: {
             let f = $0.lowercased(), q = p.lowercased()
             return f == q || f.hasPrefix(q + "/")
@@ -122,11 +124,11 @@ enum Quarantine {
     /// Move `paths` to the quarantine as one entry (one undo). Each item keeps
     /// its path below home inside the entry. Blocks (it measures the items).
     static func move(_ paths: [String], home: String = NSHomeDirectory(), now: Date = Date(),
-                     workingFolders: [String]? = nil) -> MoveResult {
+                     workingFolders: [String]? = nil,
+                     readFolders: () -> [String]? = WorktreeScanner.processWorkingFolders) -> MoveResult {
         let fm = FileManager.default
         // lsof gives real paths.
-        let folders = (workingFolders ?? WorktreeScanner.processWorkingFolders() ?? [])
-            .map { QuarantineRules.belowHome($0, home: home) }
+        let folders = (workingFolders ?? readFolders())?.map { QuarantineRules.belowHome($0, home: home) }
         let root = QuarantineRules.root(home: home)
         try? fm.createDirectory(atPath: root, withIntermediateDirectories: true)
         var rst = stat()

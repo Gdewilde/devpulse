@@ -78,7 +78,7 @@ enum AgentData {
         let orcaRoot = home + "/orca/workspaces"
         if FileManager.default.fileExists(atPath: orcaRoot) {
             let idle = OrcaRules.idleWorktrees(SessionLink.orcaWorktrees(), terminals: SessionLink.orcaTerminals(now: now),
-                                               workingFolders: WorktreeScanner.processWorkingFolders() ?? [],
+                                               workingFolders: WorktreeScanner.processWorkingFolders(),
                                                root: orcaRoot, now: now)
             let mb = Int(idle.reduce(Int64(0)) { $0 + FileSizer.measure($1.path).usesBytes } / 1_048_576)
             if !idle.isEmpty && mb >= 100 {
