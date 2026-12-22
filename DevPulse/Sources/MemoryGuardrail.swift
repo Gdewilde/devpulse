@@ -435,6 +435,7 @@ final class MemoryGuardrail {
         let procs = getTopProcesses(limit: 15)
         let footprints = daemonFootprintsMB()
         if let mb = footprints["fseventsd"] { ChurnWatch.shared.noteFseventsd(mb: mb) }
+        ReplayKitWatch.shared.sample(rows: readPSTable(), now: now)
         for p in procs where footprints[p.name] == nil { trend.record(name: p.name, mb: p.memoryMB, at: t) }
         for (name, mb) in footprints { trend.record(name: name, mb: mb, at: t) }
         trend.prune(now: t)

@@ -96,8 +96,17 @@ extension CLI {
                 refused = r.refused
             }
         }
+        var orcaDone: [(String, Bool)] = []
+        if flags.contains("--orca"), let f = finds.first(where: { $0.id == "orca-worktrees" }) {
+            for w in f.orcaWorktrees {
+                if !json { print("orca worktree rm \(w.path)") }
+                orcaDone.append((w.path, SessionLink.removeOrcaWorktree(w).ok))
+            }
+        }
         if json {
             printJSON([
+                "orcaRemoved": orcaDone.filter(\.1).map(\.0),
+                "orcaRefused": orcaDone.filter { !$0.1 }.map(\.0),
                 "finds": finds.map { ["id": $0.id, "title": $0.title, "sizeMB": $0.sizeMB, "tier": $0.tier.rawValue,
                                       "detail": $0.detail, "count": $0.paths.count] as [String: Any] },
                 "quarantined": moved.map { ["id": $0.id, "usesMB": $0.usesMB, "count": $0.items.count] as [String: Any] },
@@ -112,6 +121,10 @@ extension CLI {
             print("  \(mark) \(formatMB(f.sizeMB).padding(toLength: 9, withPad: " ", startingAt: 0)) \(f.title)")
             print("                   \(f.detail)")
         }
+        if !orcaDone.isEmpty {
+            print("")
+            print("Orca removed \(orcaDone.filter(\.1).count) worktrees; it refused \(orcaDone.filter { !$0.1 }.count) (uncommitted work, or still in use).")
+        }
         if clean {
             print("")
             for e in moved { print("Moved \(e.items.count) items to the quarantine (\(formatMB(e.usesMB))). Undo: devpulse undo \(e.id)") }
@@ -120,7 +133,12 @@ extension CLI {
         } else {
             print("")
             if finds.contains(where: { $0.tier == .safe }) { print("Move the safe items to the quarantine: devpulse agent-files --clean") }
-            if finds.contains(where: { $0.tier == .review }) { print("Also the old session logs: devpulse agent-files --clean --old-sessions") }
+            if finds.contains(where: { $0.id.hasSuffix("-sessions") }) { print("Also the old session logs: devpulse agent-files --clean --old-sessions") }
+            if let f = finds.first(where: { $0.id == "orca-worktrees" }) {
+                for w in f.orcaWorktrees.prefix(10) { print("  Orca: \(w.name)  \(w.path)") }
+                if f.orcaWorktrees.count > 10 { print("  and \(f.orcaWorktrees.count - 10) more") }
+                print("Remove them with Orca's own command: devpulse agent-files --orca")
+            }
         }
         return 0
     }

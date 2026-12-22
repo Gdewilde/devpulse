@@ -61,6 +61,7 @@ enum OffenderRules {
 
     /// The usual cause and fix, for names DevPulse knows.
     static let hints: [String: String] = [
+        "replayd": "replayd is screen capture. A loop in a browser tab or an extension keeps it busy without the recording indicator. Quit and reopen Chrome (chrome-rescue keeps the tabs); if it comes back, turn off screen-capture extensions such as Loom one at a time.",
         "fseventsd": "fseventsd grows when tools write many files: git worktrees, node_modules and build output under ~/Apps. Remove old worktrees with devpulse worktrees --clean, and see which folders write the most with devpulse churn.",
         "mds_stores": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",
         "mds": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",

@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -62,6 +62,7 @@ enum CLI {
         case "undo":              return runUndo(flags: flags, json: json)
         case "agent-files":       return runAgentFiles(flags: flags, json: json)
         case "show":              return runShow(flags: flags, json: json)
+        case "dupes":             return runDupes(flags: flags, json: json)
         case "offenders":         return runOffenders(flags: flags, json: json)
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
@@ -837,11 +838,15 @@ enum CLI {
                      [--list] [--purge [--days N]]
           undo [id]                    move a quarantine entry back (default:
                                        the newest)
-          agent-files [--clean] [--old-sessions] [--days N]
+          agent-files [--clean] [--old-sessions] [--orca] [--days N]
                                        Claude Code temp files, old Codex and
                                        Grok session logs, large tool databases;
                                        --clean moves the safe ones to the
                                        quarantine
+          dupes [path…] [--min-mb N] [--clone]
+                                       identical files of 100 MB or more;
+                                       --clone makes each copy an APFS clone
+                                       (files stay; the space is shared)
           show <pid|words>             bring an agent session forward: its Orca
                                        terminal, or the app that started it
           doctor                       one list: memory, swap room, disk and time
