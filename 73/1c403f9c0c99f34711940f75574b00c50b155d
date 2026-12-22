@@ -1,0 +1,35 @@
+DevPulse/Resources/ChromeExtension/background.js
+  s_f197a74ac7f2fc::t_fb273a53d0e9a0 61-62
+DevPulse/Resources/ChromeExtension/manifest.json
+  s_f197a74ac7f2fc::t_b7dc44c34945f9 4,8-30
+DevPulse/Resources/ChromeExtension/popup.html
+  s_f197a74ac7f2fc::t_7bdd810a1c8594 1-28
+DevPulse/Resources/ChromeExtension/popup.js
+  s_f197a74ac7f2fc::t_ce46865af06dd2 1-34
+DevPulse/Sources/CLI+Chrome.swift
+  s_f197a74ac7f2fc::t_3c29c3dfb0416c 72,98
+DevPulse/Sources/ChromeBridge.swift
+  s_f197a74ac7f2fc::t_8b9caebef25233 84-86,93,97,112,124-125,128,144-160
+DevPulse/Sources/DevPulseApp.swift
+  s_f197a74ac7f2fc::t_354085efad496c 515
+DevPulse/Sources/HeroSection.swift
+  s_f197a74ac7f2fc::t_6c8e248358562a 236
+DevPulse/Tests/ChromeBridgeTests.swift
+  s_f197a74ac7f2fc::t_43d8c2f54755e5 11,13,121-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "731c403f9c0c99f34711940f75574b00c50b155d",
+  "prompts": {},
+  "sessions": {
+    "s_f197a74ac7f2fc": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "504d0ecd-84ae-4bce-90dc-249de453428f",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
