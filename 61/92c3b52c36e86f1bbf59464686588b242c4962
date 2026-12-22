@@ -1,0 +1,19 @@
+README.md
+  s_e57facaaa68b6d::t_b92aaa2f32a1dc 12,39-40,75,82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6192c3b52c36e86f1bbf59464686588b242c4962",
+  "prompts": {},
+  "sessions": {
+    "s_e57facaaa68b6d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d5d8218f-e859-45ae-b870-cf78b2586ae8",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
