@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "help", "--help", "-h", "version", "--version",
     ]
 
@@ -55,6 +55,24 @@ enum CLI {
         case "pause":             return runPause(flags: flags, json: json)
         case "resume":            return runResume(flags: flags, json: json)
         case "budget":            return runBudget(flags: flags, json: json)
+        case "disk":              return runDisk(flags: flags, json: json)
+        case "prune":             return runPrune(flags: flags, json: json)
+        case "size":              return runSize(flags: flags, json: json)
+        case "quarantine":        return runQuarantine(flags: flags, json: json)
+        case "undo":              return runUndo(flags: flags, json: json)
+        case "agent-files":       return runAgentFiles(flags: flags, json: json)
+        case "show":              return runShow(flags: flags, json: json)
+        case "dupes":             return runDupes(flags: flags, json: json)
+        case "offenders":         return runOffenders(flags: flags, json: json)
+        case "rules":             return runRules(flags: flags, json: json)
+        case "worktrees":         return runWorktrees(flags: flags, json: json)
+        case "churn":             return runChurn(flags: flags, json: json)
+        case "timeline":          return runTimeline(flags: flags, json: json)
+        case "render-popover":    return runRenderPopover(flags: flags)
+        case "chrome":            return runChrome(flags: flags, json: json)
+        case "tabs":              return runTabs(flags: flags, json: json)
+        case "onetab-import":     return runOneTabImport(flags: flags)
+        case "doctor":            return runDoctor(flags: flags, json: json)
         case "version", "--version":
             print(versionString())
             return 0
@@ -804,6 +822,55 @@ enum CLI {
                  [--wait] [--timeout 2h] [--interval 30s]
                                        admission check before heavy work.
                                        Exits 0=fits, 1=doesn't, 2=timed out
+          disk [--clean] [--node-modules]
+                                       free disk space and quick wins; --clean
+                                       deletes only the safe ones (package
+                                       caches, Docker build cache, old DerivedData);
+                                       add --node-modules for ones idle 30+ days
+          prune [--clean] [--only a,b] each tool's own cache prune (docker, pnpm,
+                                       uv, brew, npm, yarn, bun, go, pip,
+                                       simulators); skips a tool that is
+                                       working; --clean runs them and measures
+          size <path>…                 what a folder uses, and what deleting it
+                                       frees at least (APFS clones counted once)
+          quarantine <path>…           move to ~/.devpulse-quarantine (a rename,
+                                       no copy); deleted after 7 days.
+                     [--list] [--purge [--days N]]
+          undo [id]                    move a quarantine entry back (default:
+                                       the newest)
+          agent-files [--clean] [--old-sessions] [--orca] [--days N]
+                                       Claude Code temp files, old Codex and
+                                       Grok session logs, large tool databases;
+                                       --clean moves the safe ones to the
+                                       quarantine
+          dupes [path…] [--min-mb N] [--clone]
+                                       identical files of 100 MB or more;
+                                       --clone makes each copy an APFS clone
+                                       (files stay; the space is shared)
+          show <pid|words>             bring an agent session forward: its Orca
+                                       terminal, or the app that started it
+          doctor                       one list: memory, swap room, disk and time
+                                       to full, fseventsd, file changes, Docker,
+                                       repeat offenders. Exits 1 when to act
+          chrome setup|status          set up the DevPulse Tabs extension; see
+                                       which Chrome profiles are connected
+          tabs [--suspend] [--hours N] Chrome tabs not used for 2 h; --suspend
+                                       discards them (history stays)
+          onetab-import [FILE]         OneTab "Export URLs" text (clipboard,
+                                       file or stdin) to Chrome bookmarks
+          offenders [--days N]         processes that keep causing memory or
+                                       disk trouble, with the usual fix
+          worktrees [--clean] [--all]  git worktrees under ~/Apps that are merged
+                    [--thin-snapshots] or idle and fully committed; --clean
+                                       removes them (branches stay);
+                                       --thin-snapshots frees the space now
+          churn [--hours N]            folders with the most file changes, and
+                                       the hours in which fseventsd grew
+          timeline [--hours N] [--png FILE] [--dark]
+                                       memory, swap, free disk and DevPulse's
+                                       events; --png saves the chart
+          rules [--remove NAME]        actions DevPulse does without asking,
+                                       because you chose "Always" in a prompt
           version                      print version
 
         global flags:
@@ -828,7 +895,25 @@ enum CLI {
     }
 
     static func versionString() -> String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "dev"
+        if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String { return v }
+        // Started through the ~/.local/bin/devpulse symlink: Bundle.main looks
+        // next to the symlink. Read the Info.plist of the real app.
+        if let v = appBundle()?.infoDictionary?["CFBundleShortVersionString"] as? String { return v }
+        return "dev"
+    }
+
+    /// The .app that holds this executable, after symlinks.
+    static func appBundle() -> Bundle? {
+        var size: UInt32 = 0
+        _NSGetExecutablePath(nil, &size)
+        var buf = [CChar](repeating: 0, count: Int(size) + 1)
+        guard _NSGetExecutablePath(&buf, &size) == 0 else { return nil }
+        var url = URL(fileURLWithPath: String(cString: buf)).resolvingSymlinksInPath()
+        while url.path != "/" {
+            if url.pathExtension == "app" { return Bundle(url: url) }
+            url.deleteLastPathComponent()
+        }
+        return nil
     }
 
     static func parseIntFlag(_ flags: [String], name: String) -> Int? {
