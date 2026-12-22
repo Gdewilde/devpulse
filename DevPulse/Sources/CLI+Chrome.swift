@@ -69,7 +69,7 @@ extension CLI {
         }
         let idle = TabSuspend.candidates(tabs, idleSec: idleSec)
         let stats = getChromeStats()
-        let live = tabs.filter { !$0.discarded }.count
+        let live = TabSuspend.loadedCount(tabs)
         let estimate = TabSuspend.estimateMB(count: idle.count, liveTabs: live, rendererMB: stats?.rendererMemoryMB ?? 0)
 
         if !flags.contains("--suspend") {
@@ -95,8 +95,7 @@ extension CLI {
         guard !idle.isEmpty else { print("No idle tabs to suspend."); return 0 }
         let before = stats?.totalMemoryMB ?? 0
         let r = ChromeBridge.discard(idle)
-        Thread.sleep(forTimeInterval: 3)
-        let after = getChromeStats()?.totalMemoryMB ?? before
+        let after = TabSuspend.settledChromeMB() ?? before
         print("Suspended \(r.done) tabs\(r.failed > 0 ? " (Chrome refused \(r.failed))" : ""). Their history stays; a click reloads a tab.")
         if before > 0 { print("Chrome uses \(formatMB(max(0, before - after))) less (\(formatMB(before)) → \(formatMB(after))).") }
         return r.done > 0 ? 0 : 1
