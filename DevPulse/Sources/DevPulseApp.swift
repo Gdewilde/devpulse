@@ -883,7 +883,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let text = devArtifactCleanText(artifacts)
             guard UserPrompt.confirm(title: text.title, message: text.message, action: "Delete") else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let busy = WorktreeScanner.processWorkingFolders() ?? []
+                let busy = WorktreeScanner.processWorkingFolders()
+                if busy == nil { appendGuardrailLog("Clean folders: nothing deleted, lsof gave no answer") }
                 _ = cleanDevArtifacts(devArtifactsNotInUse(artifacts, workingFolders: busy))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
             }

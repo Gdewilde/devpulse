@@ -40,6 +40,10 @@ final class QuarantineRulesTests: XCTestCase {
         XCTAssertNil(why("/Users/t/Apps/web", busy: ["/Users/t/Apps/web-2"]))
     }
 
+    func testUnknownWorkingFoldersCountAsInUse() {
+        XCTAssertNotNil(QuarantineRules.refusal(path: "/Users/t/Apps/web", home: home, workingFolders: nil))
+    }
+
     /// macOS ignores case: another spelling is the same file.
     func testRefusedInAnyCase() {
         for p in ["documents", "APPS", ".SSH", ".SSH/k", "backup/.Ssh/config", "x/SETTINGS.JSON", "x/ID_RSA", "x/server.PEM",
@@ -72,6 +76,13 @@ final class QuarantineMoveTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(atPath: home) }
 
     private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
+
+    func testNoMoveWhenLsofFails() {
+        let r = Quarantine.move([home + "/Apps/old"], home: home, readFolders: { nil })
+        XCTAssertNil(r.entry)
+        XCTAssertEqual(r.refused.count, 1)
+        XCTAssertTrue(exists(home + "/Apps/old/src/a.txt"))
+    }
 
     func testMoveAndUndo() throws {
         let r = Quarantine.move([home + "/Apps/old", home + "/.claude.json.tmp.1.ab"], home: home, workingFolders: [])
@@ -208,5 +219,6 @@ final class ArtifactCleanTests: XCTestCase {
         let list = [a("/A/web/node_modules", 1), a("/A/api/node_modules", 1)]
         XCTAssertEqual(devArtifactsNotInUse(list, workingFolders: ["/A/web"]).map(\.path), ["/A/api/node_modules"])
         XCTAssertEqual(devArtifactsNotInUse(list, workingFolders: []).count, 2)
+        XCTAssertTrue(devArtifactsNotInUse(list, workingFolders: nil).isEmpty)
     }
 }
