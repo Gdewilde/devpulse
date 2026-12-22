@@ -204,3 +204,68 @@ enum SessionLink {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+// MARK: - Orca worktrees
+
+struct OrcaWorktree: Equatable {
+    /// The full id ("<repo>::<path>"); `orca worktree rm --worktree id:<id>`.
+    let id: String
+    let path: String
+    let name: String
+    let lastActivity: Date?
+    let archived: Bool
+    let pinned: Bool
+    let main: Bool
+}
+
+extension OrcaRules {
+    static let idleDays = 14
+
+    static func parseWorktrees(_ data: Data) -> [OrcaWorktree] {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = root["result"] as? [String: Any],
+              let list = result["worktrees"] as? [[String: Any]] else { return [] }
+        return list.compactMap { w in
+            guard let id = w["id"] as? String, let path = w["path"] as? String else { return nil }
+            return OrcaWorktree(id: id, path: path, name: w["displayName"] as? String ?? (path as NSString).lastPathComponent,
+                                lastActivity: (w["lastActivityAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) },
+                                archived: w["isArchived"] as? Bool ?? false, pinned: w["isPinned"] as? Bool ?? false,
+                                main: w["isMainWorktree"] as? Bool ?? false)
+        }
+    }
+
+    /// Worktrees Orca made that can go: not the main checkout, not pinned,
+    /// no live terminal, no process working in it, and archived or idle for
+    /// `idleDays`. Only folders under `root` (Orca's own workspaces).
+    static func idleWorktrees(_ all: [OrcaWorktree], terminals: [OrcaTerminal], workingFolders: [String],
+                              root: String, now: Date, idleDays: Int = idleDays) -> [OrcaWorktree] {
+        all.filter { w in
+            guard !w.main, !w.pinned, w.path.hasPrefix(root + "/") else { return false }
+            if terminals.contains(where: { $0.worktreePath == w.path || $0.worktreePath.hasPrefix(w.path + "/") }) { return false }
+            if workingFolders.contains(where: { $0 == w.path || $0.hasPrefix(w.path + "/") }) { return false }
+            if w.archived { return true }
+            guard let last = w.lastActivity else { return false }
+            return now.timeIntervalSince(last) > Double(idleDays) * 86400
+        }
+    }
+}
+
+extension SessionLink {
+    static func orcaPath() -> String? { orcaPaths.first { FileManager.default.isExecutableFile(atPath: $0) } }
+
+    /// Orca's worktrees. Empty when Orca does not answer in 10 s.
+    static func orcaWorktrees() -> [OrcaWorktree] {
+        guard let orca = orcaPath() else { return [] }
+        return OrcaRules.parseWorktrees(Data(runToolLimited(orca, ["worktree", "list", "--json"], seconds: 10).utf8))
+    }
+
+    /// Remove with Orca's own command. Without --force Orca refuses a
+    /// worktree with uncommitted work; the branch stays.
+    static func removeOrcaWorktree(_ w: OrcaWorktree) -> (ok: Bool, output: String) {
+        guard let orca = orcaPath() else { return (false, "orca not found") }
+        let out = runToolLimited(orca, ["worktree", "rm", "--worktree", "id:" + w.id, "--json"], seconds: 120)
+        let ok = (try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? [String: Any])?["ok"] as? Bool ?? false
+        appendGuardrailLog("Orca worktree rm \(w.path): \(ok ? "removed" : "refused: " + out.prefix(200))")
+        return (ok, out)
+    }
+}
