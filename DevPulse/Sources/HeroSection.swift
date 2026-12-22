@@ -233,7 +233,7 @@ struct HeroSection: View {
         var idleTabs: (count: Int, mb: Int)? = nil
         if let tabs = state.chromeTabs {
             let n = TabSuspend.candidates(tabs).count
-            let live = tabs.filter { !$0.discarded }.count
+            let live = TabSuspend.loadedCount(tabs)
             idleTabs = (n, TabSuspend.estimateMB(count: n, liveTabs: live,
                                                  rendererMB: state.chromeStats?.rendererMemoryMB ?? 0))
         }
