@@ -418,6 +418,10 @@ DevPulse is a native Swift app that runs in your menu bar. It uses:
 
 **Footprint:** <30 MB RAM, <0.5% CPU.
 
+## Related
+
+[midturn](https://github.com/Gdewilde/midturn) finds the Claude Code and Codex sessions that stopped halfway, and resumes them. It is a free command line tool for macOS and Linux.
+
 ## Development
 
 ```bash
