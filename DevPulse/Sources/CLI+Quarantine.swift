@@ -116,7 +116,8 @@ extension CLI {
         }
         if finds.isEmpty { print("No agent data to clean."); return 0 }
         print("Agent data (credentials, settings, plugins, skills, memory and jobs are never touched):")
-        for f in finds {
+        // After --orca the scan of the worktrees is out of date: the result below replaces it.
+        for f in finds where orcaDone.isEmpty || f.id != "orca-worktrees" {
             let mark = f.tier == .safe ? "safe  " : f.tier == .review ? "review" : "report"
             print("  \(mark) \(formatMB(f.sizeMB).padding(toLength: 9, withPad: " ", startingAt: 0)) \(f.title)")
             print("                   \(f.detail)")
@@ -124,6 +125,7 @@ extension CLI {
         if !orcaDone.isEmpty {
             print("")
             print("Orca removed \(orcaDone.filter(\.1).count) worktrees; it refused \(orcaDone.filter { !$0.1 }.count) (uncommitted work, or still in use).")
+            for (path, ok) in orcaDone where !ok { print("  Kept: \(path)") }
         }
         if clean {
             print("")
@@ -134,7 +136,7 @@ extension CLI {
             print("")
             if finds.contains(where: { $0.tier == .safe }) { print("Move the safe items to the quarantine: devpulse agent-files --clean") }
             if finds.contains(where: { $0.id.hasSuffix("-sessions") }) { print("Also the old session logs: devpulse agent-files --clean --old-sessions") }
-            if let f = finds.first(where: { $0.id == "orca-worktrees" }) {
+            if orcaDone.isEmpty, let f = finds.first(where: { $0.id == "orca-worktrees" }) {
                 for w in f.orcaWorktrees.prefix(10) { print("  Orca: \(w.name)  \(w.path)") }
                 if f.orcaWorktrees.count > 10 { print("  and \(f.orcaWorktrees.count - 10) more") }
                 print("Remove them with Orca's own command: devpulse agent-files --orca")
