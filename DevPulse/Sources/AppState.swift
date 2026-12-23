@@ -77,6 +77,8 @@ struct OptimizerImpact {
     @Published var aiMemoryBudget: AIMemoryBudget? = nil
     @Published var claudeRouting: ClaudeRouting? = nil
     @Published var portScan: PortScanResult? = nil
+    @Published var oldDevServers: [OldDevServer] = []
+    @Published var isStoppingDevServers = false
     @Published var devArtifactScan: DevArtifactScan? = nil
     @Published var appRecommendations: [AppRecommendation] = []
     @Published var ssdHealth: SSDHealth? = nil
