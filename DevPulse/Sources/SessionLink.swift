@@ -35,6 +35,16 @@ enum OrcaRules {
         }
     }
 
+    /// The terminals for a cleanup. Nil when the answer is an error, not JSON,
+    /// or cut short: then the open terminals are unknown.
+    static func parseAllTerminals(_ data: Data) -> [OrcaTerminal]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              root["ok"] as? Bool != false,
+              let result = root["result"] as? [String: Any], result["terminals"] is [[String: Any]],
+              result["truncated"] as? Bool != true else { return nil }
+        return parseTerminals(data)
+    }
+
     /// Orca puts a spinner (braille signs, ✳) before the title of a working
     /// agent. Drop it, so the title stays the same while it works.
     static func cleanTitle(_ t: String) -> String {
@@ -146,6 +156,13 @@ enum SessionLink {
         return list
     }
 
+    /// Orca's terminals for a cleanup, read now (no cache). Nil when Orca does
+    /// not answer in 10 s or answers with an error.
+    static func orcaTerminalsForCleanup() -> [OrcaTerminal]? {
+        guard let orca = orcaPath() else { return nil }
+        return OrcaRules.parseAllTerminals(Data(runToolLimited(orca, ["terminal", "list", "--json"], seconds: 10).utf8))
+    }
+
     /// Show the session: its Orca terminal, or the app that started it.
     /// Returns what it did, for the log and the CLI.
     @discardableResult
@@ -237,10 +254,10 @@ extension OrcaRules {
     /// Worktrees Orca made that can go: not the main checkout, not pinned,
     /// no live terminal, no process working in it, and archived or idle for
     /// `idleDays`. Only folders under `root` (Orca's own workspaces). None when
-    /// the working folders are unknown (nil).
-    static func idleWorktrees(_ all: [OrcaWorktree], terminals: [OrcaTerminal], workingFolders: [String]?,
+    /// the terminals or the working folders are unknown (nil).
+    static func idleWorktrees(_ all: [OrcaWorktree], terminals: [OrcaTerminal]?, workingFolders: [String]?,
                               root: String, now: Date, idleDays: Int = idleDays) -> [OrcaWorktree] {
-        guard let workingFolders else { return [] }
+        guard let terminals, let workingFolders else { return [] }
         return all.filter { w in
             guard !w.main, !w.pinned, w.path.hasPrefix(root + "/") else { return false }
             if terminals.contains(where: { $0.worktreePath == w.path || $0.worktreePath.hasPrefix(w.path + "/") }) { return false }

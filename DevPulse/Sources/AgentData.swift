@@ -77,7 +77,7 @@ enum AgentData {
         //    removes a worktree only with `orca worktree rm`, never rm.
         let orcaRoot = home + "/orca/workspaces"
         if FileManager.default.fileExists(atPath: orcaRoot) {
-            let idle = OrcaRules.idleWorktrees(SessionLink.orcaWorktrees(), terminals: SessionLink.orcaTerminals(now: now),
+            let idle = OrcaRules.idleWorktrees(SessionLink.orcaWorktrees(), terminals: SessionLink.orcaTerminalsForCleanup(),
                                                workingFolders: WorktreeScanner.processWorkingFolders(),
                                                root: orcaRoot, now: now)
             let mb = Int(idle.reduce(Int64(0)) { $0 + FileSizer.measure($1.path).usesBytes } / 1_048_576)

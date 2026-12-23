@@ -138,6 +138,7 @@ final class ReplayKitAndOrcaTests: XCTestCase {
         let terms = [OrcaTerminal(handle: "t", worktreePath: "/o/ws/a/term", title: "", lastOutputAt: nil)]
         let idle = OrcaRules.idleWorktrees(all, terminals: terms, workingFolders: ["/o/ws/a/busy/src"], root: "/o/ws", now: now)
         XCTAssertTrue(OrcaRules.idleWorktrees(all, terminals: terms, workingFolders: nil, root: "/o/ws", now: now).isEmpty)
+        XCTAssertTrue(OrcaRules.idleWorktrees(all, terminals: nil, workingFolders: [], root: "/o/ws", now: now).isEmpty)
         XCTAssertEqual(idle.map(\.path), ["/o/ws/a/old", "/o/ws/a/arch"])
     }
 
