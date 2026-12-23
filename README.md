@@ -67,6 +67,13 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM â€
 - Flags system conflicts (AirPlay Receiver on :5000)
 - One-click kill to free a port
 
+**Old Dev Servers**
+- Lists dev servers (Next.js, Vite, Astro, `http.server` and more) that are older than one day, with the folder, port, age and memory
+- Counts swapped memory: a server that shows 6 MB in `ps` can hold 3 GB
+- One Stop button per server, and one for all servers with no open connection. DevPulse asks first
+- Does not list servers that launchd or another app keeps alive
+- `devpulse servers` shows the same list; `devpulse servers --stop PORT` stops one
+
 **Dev Disk Usage**
 - Scans node_modules with staleness detection (last modified vs project activity)
 - Homebrew, Cargo, Gradle, pip, CocoaPods, npm, Yarn, pnpm, Bun caches

@@ -69,7 +69,7 @@ enum OffenderRules {
         "Google Chrome": "Chrome grows with open tabs. Turn on Memory Saver (Settings > Performance) and close tab groups you do not use.",
         "com.apple.Virtualization.VirtualMachine": "This is the Docker Desktop (or other) virtual machine. Lower its memory limit in Docker Desktop > Settings > Resources, and quit Docker Desktop when you do not use it.",
         "Claude CLI": "Each Claude Code session uses 0.5 to 2 GB and grows in long sessions. Close sessions you do not use, and start long ones again with /clear or a new session.",
-        "next-server": "Next.js dev servers grow over hours. Stop the ones you do not use: devpulse ports lists them.",
+        "next-server": "Next.js dev servers grow over hours. Stop the ones you do not use: devpulse servers lists the old ones.",
         "Disk": "Run devpulse disk to see the quick wins. Git worktrees are the usual cause: devpulse worktrees --clean --thin-snapshots.",
     ]
 
