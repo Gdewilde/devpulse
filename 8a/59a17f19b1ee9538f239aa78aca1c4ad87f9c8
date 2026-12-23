@@ -1,0 +1,33 @@
+DevPulse/Sources/AgentData.swift
+  s_f8eb98bc52382b::t_9c64441518d3b9 80
+DevPulse/Sources/SessionLink.swift
+  s_f8eb98bc52382b::t_ec193ea827fd1b 38-47,159-165,257-258,260
+DevPulse/Tests/DuplicatesTests.swift
+  s_f8eb98bc52382b::t_dcac5ed525ff51 141
+DevPulse/Tests/SessionLinkTests.swift
+  s_2ae0148e0922d0::t_8354c7c512d2bb 25-32
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8a59a17f19b1ee9538f239aa78aca1c4ad87f9c8",
+  "prompts": {},
+  "sessions": {
+    "s_2ae0148e0922d0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "37438186-a1ac-4610-b39c-ae1e1e9b965f",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    },
+    "s_f8eb98bc52382b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "811a56db-3a36-43d7-8c96-5644e0e535bc",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
