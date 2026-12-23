@@ -1,0 +1,19 @@
+DevPulse/Sources/CLI+Quarantine.swift
+  s_6e2118ebb5246d::t_2932c3b05fde8c 119-120,128,139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bc549a606373953f6b6db85de973ce736b671b42",
+  "prompts": {},
+  "sessions": {
+    "s_6e2118ebb5246d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "def42c3c-e472-46b0-81ca-f9e571e103aa",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
