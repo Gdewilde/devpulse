@@ -1,0 +1,19 @@
+DevPulse/Sources/DevPulseApp.swift
+  s_bda11e2000a00b::t_174660c9c5fab7 887-891
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6fa5e9a42991acbc077748c2d9e0c73b8f4abd62",
+  "prompts": {},
+  "sessions": {
+    "s_bda11e2000a00b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "ea4fb032-d803-45da-aa10-4f5b36aece55",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
