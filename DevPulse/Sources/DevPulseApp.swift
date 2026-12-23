@@ -366,10 +366,12 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     DispatchQueue.global(qos: .utility).async { [weak self] in
                         let scan = scanAllCleanups()
                         let ports = scanListeningPorts()
+                        let oldServers = getOldDevServers()
                         let artifacts = scanDevArtifacts()
                         DispatchQueue.main.async {
                             self?.appState.cleanupScan = scan
                             self?.appState.portScan = ports
+                            self?.appState.oldDevServers = oldServers
                             self?.appState.devArtifactScan = artifacts
                         }
                     }
@@ -874,6 +876,28 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 killPortProcess(pid)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self?.refreshData() }
+            }
+
+        case .stopDevServers(let servers):
+            let one = servers.count == 1
+            let list = servers.prefix(12).map { "• \($0.project) \($0.portText), \(formatElapsed($0.ageSec)), \(formatMB($0.memoryMB))\($0.inUse ? ", in use now" : "")" }
+            let more = servers.count > 12 ? "\n…and \(servers.count - 12) more" : ""
+            guard !servers.isEmpty, UserPrompt.confirm(
+                title: one ? "Stop the dev server in \(servers[0].project)?" : "Stop \(servers.count) dev servers?",
+                message: list.joined(separator: "\n") + more + "\n\nYour files stay. You can start a server again from its folder.",
+                action: "Stop"
+            ) else { return }
+            appState.isStoppingDevServers = true
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                stopDevServers(servers)
+                let left = getOldDevServers()
+                let ports = scanListeningPorts()
+                DispatchQueue.main.async {
+                    self?.appState.oldDevServers = left
+                    self?.appState.portScan = ports
+                    self?.appState.isStoppingDevServers = false
+                    self?.refreshData()
+                }
             }
 
         case .showAgentSession(let s):
