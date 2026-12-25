@@ -61,7 +61,7 @@ enum OffenderRules {
 
     /// The usual cause and fix, for names DevPulse knows.
     static let hints: [String: String] = [
-        "replayd": "replayd is screen capture. A loop in a browser tab or an extension keeps it busy without the recording indicator. Quit and reopen Chrome (chrome-rescue keeps the tabs); if it comes back, turn off screen-capture extensions such as Loom one at a time.",
+        "replayd": "replayd is screen capture. Two copies of Chrome at the same time, such as your own and a headless one from a browser test, can keep it busy without the recording indicator. Use Playwright's own Chromium for tests, not the installed Chrome. devpulse doctor names the program that started the second copy.",
         "fseventsd": "fseventsd grows when tools write many files: git worktrees, node_modules and build output under ~/Apps. Remove old worktrees with devpulse worktrees --clean, and see which folders write the most with devpulse churn.",
         "mds_stores": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",
         "mds": "Spotlight indexes build folders. Run devpulse clean to add Spotlight exclusions.",
@@ -69,7 +69,7 @@ enum OffenderRules {
         "Google Chrome": "Chrome grows with open tabs. Turn on Memory Saver (Settings > Performance) and close tab groups you do not use.",
         "com.apple.Virtualization.VirtualMachine": "This is the Docker Desktop (or other) virtual machine. Lower its memory limit in Docker Desktop > Settings > Resources, and quit Docker Desktop when you do not use it.",
         "Claude CLI": "Each Claude Code session uses 0.5 to 2 GB and grows in long sessions. Close sessions you do not use, and start long ones again with /clear or a new session.",
-        "next-server": "Next.js dev servers grow over hours. Stop the ones you do not use: devpulse ports lists them.",
+        "next-server": "Next.js dev servers grow over hours. Stop the ones you do not use: devpulse servers lists the old ones.",
         "Disk": "Run devpulse disk to see the quick wins. Git worktrees are the usual cause: devpulse worktrees --clean --thin-snapshots.",
     ]
 

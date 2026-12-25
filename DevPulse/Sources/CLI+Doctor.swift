@@ -118,10 +118,10 @@ extension CLI {
         let rows = readPSTable()
         let replayd = rows.filter { $0.name == "replayd" }.reduce(0) { $0 + $1.cpuPercent }
         if replayd >= ReplayKitRules.busyCPU {
-            let s = ReplayKitRules.suspect(rows: rows)
+            let d = ReplayKitRules.diagnose(rows: rows)
             out.append(.init(level: .watch, area: "replayd",
-                             text: "Screen capture (replayd) uses \(Int(replayd))% CPU." + (s.map { " Most likely client: \($0.name), \(Int($0.cpu))%." } ?? ""),
-                             fix: ReplayKitRules.fix(for: s?.name)))
+                             text: "Screen capture (replayd) uses \(Int(replayd))% CPU.\(d.cause)",
+                             fix: d.fix))
         }
 
         // Docker

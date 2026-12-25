@@ -24,6 +24,7 @@ extension CLI {
         let jobs = getAgentJobs(rows: rows)
         let sessions = getAgentSessionUsage(rows: rows)
         let models = RAMAdvisor().checkModels()
+        let oldServers = getOldDevServers()
         let disk = currentDiskStatus()
         let store = TimelineStore()
         let chart = TimelineChartData.build(
@@ -44,6 +45,7 @@ extension CLI {
             state.agentSessions = sessions
             state.modelResults = models
             state.battery = getBatteryStats()
+            state.oldDevServers = oldServers
             state.timelineChart = chart
             if let d = disk {
                 state.diskFreeMB = d.freeMB
@@ -59,6 +61,10 @@ extension CLI {
                 }
                 Divider().padding(.horizontal, 16)
                 AIMemorySection(state: state, onAction: { _ in })
+                if !oldServers.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                    DevServerSection(state: state, onAction: { _ in })
+                }
             }
             .frame(width: 360)
             .background(dark ? Color(white: 0.17) : Color(white: 0.96))

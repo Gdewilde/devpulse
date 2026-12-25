@@ -61,6 +61,11 @@ struct PopoverView: View {
                     VerdictCard(state: state, onAction: onAction)
                 }
 
+                if !state.oldDevServers.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                    DevServerSection(state: state, onAction: onAction)
+                }
+
                 if let ports = state.portScan, ports.devPortCount > 0 {
                     Divider().padding(.horizontal, 16)
                     PortSection(state: state, onAction: onAction)
@@ -2928,6 +2933,7 @@ enum AppAction {
     case ollamaCancelPull
     case copyToClipboard(String)
     case killPort(Int32, label: String)
+    case stopDevServers([OldDevServer])
     case cleanArtifacts([DevArtifact])
     case debugWeeklySummary
     /// Remove the git worktrees that can go (after a confirm).
