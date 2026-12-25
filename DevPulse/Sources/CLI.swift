@@ -312,10 +312,12 @@ enum CLI {
             // Auto-clean path: only useful if cleanup could help — we need
             // either reclaimable idle models or zombies to act on.
             if autoClean, code != 0 {
+                // --auto-clean is the user's explicit opt-in for the zombie kill.
                 let actions = autoCleanForLoad(
                     monitor: monitor,
                     ollama: status,
-                    json: json
+                    json: json,
+                    killZombies: true
                 )
                 // Re-evaluate after cleanup.
                 let stats2 = MemoryStats.current()
@@ -566,6 +568,10 @@ enum CLI {
         // Free VRAM threshold (MB). Below this we trigger auto-clean.
         let targetFreeMB = parseIntFlag(flags, name: "--target-free-mb") ?? 2048
         let json = flags.contains("--json")
+        // Kill zombies only with the user's explicit yes (--kill), like
+        // `zombies --kill` and `clean --kill`. Without it, babysit only
+        // unloads idle models and reports the zombies it found.
+        let killZombies = flags.contains("--kill")
 
         setlinebuf(stdout)
         signal(SIGINT) { _ in exit(0) }
@@ -612,6 +618,7 @@ enum CLI {
             "intervalSec": interval,
             "targetFreeMB": targetFreeMB,
             "durationMin": durationMin as Any,
+            "killZombies": killZombies,
         ])
 
         while true {
@@ -645,9 +652,13 @@ enum CLI {
 
             // Trigger auto-clean only when there's something to reclaim and
             // we're under pressure. Avoid noise on healthy ticks.
-            let canReclaim = (ollama?.hasIdleModels ?? false) || !getZombieProcesses().isEmpty
+            let zombies = getZombieProcesses()
+            let canReclaim = (ollama?.hasIdleModels ?? false) || !zombies.isEmpty
             if !pressureReasons.isEmpty && canReclaim {
-                let actions = autoCleanForLoad(monitor: monitor, ollama: ollama, json: json)
+                let plan = zombieCleanupPlan(zombies, killAllowed: killZombies)
+                let actions = autoCleanForLoad(
+                    monitor: monitor, ollama: ollama, json: json, killZombies: killZombies
+                )
                 cleanupRuns += 1
 
                 let after = MemoryStats.current()
@@ -661,6 +672,9 @@ enum CLI {
                     "actions": actions,
                     "reclaimedMB": max(reclaimed, 0),
                     "availableForAIMB": afterBudget.availableForAIMB,
+                    "zombieProcs": plan.procCount,
+                    "zombieMB": plan.totalMB,
+                    "zombiesKilled": plan.kill,
                 ])
             }
 
@@ -749,38 +763,66 @@ enum CLI {
         }
     }
 
+    /// What to do with zombie procs during an auto-clean. DevPulse never
+    /// kills a process without the user's yes: `kill` is true only when the
+    /// caller passed an explicit opt-in flag and there is something to kill.
+    struct ZombieCleanupPlan: Equatable {
+        let pids: [Int32]
+        let procCount: Int
+        let totalMB: Int
+        let kill: Bool
+        /// Human-readable action line, or nil when there are no zombies.
+        let action: String?
+    }
+
+    static func zombieCleanupPlan(_ zombies: [ZombieGroup], killAllowed: Bool) -> ZombieCleanupPlan {
+        let pids = zombies.flatMap(\.pids)
+        let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
+        guard !pids.isEmpty else {
+            return ZombieCleanupPlan(pids: [], procCount: 0, totalMB: 0, kill: false, action: nil)
+        }
+        let action = killAllowed
+            ? "killed \(pids.count) zombie procs (\(formatMB(totalMB)) reclaimed)"
+            : "found \(pids.count) zombie procs (\(formatMB(totalMB))), not killed: pass --kill to kill them"
+        return ZombieCleanupPlan(pids: pids, procCount: pids.count, totalMB: totalMB,
+                                 kill: killAllowed, action: action)
+    }
+
     /// Perform the safe cleanup actions before loading a large model:
-    /// unload idle Ollama models and kill orphaned dev procs. Returns
+    /// unload idle Ollama models and, only when `killZombies` is true (the
+    /// user's explicit opt-in), kill orphaned dev procs. Returns
     /// human-readable action strings for reporting back to the caller.
     static func autoCleanForLoad(
         monitor: OllamaMonitor,
         ollama: OllamaStatus?,
-        json: Bool
+        json: Bool,
+        killZombies: Bool
     ) -> [String] {
         var actions: [String] = []
+        var freed = false
 
         // 1. Unload idle Ollama models (frees VRAM directly).
         if let s = ollama {
             for model in s.idleModels {
                 if monitor.unloadModel(model.name) {
+                    freed = true
                     actions.append("unloaded idle ollama model: \(model.name) (\(model.sizeFormatted))")
                 }
             }
         }
 
-        // 2. Kill zombie procs (orphaned dev tools, stale LSPs, watchers).
-        let zombies = getZombieProcesses()
-        if !zombies.isEmpty {
-            let pids = zombies.flatMap(\.pids)
-            let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
-            for pid in pids { kill(pid, SIGTERM) }
+        // 2. Zombie procs (orphaned dev tools, stale LSPs, watchers):
+        // kill only with the user's opt-in, else report them.
+        let plan = zombieCleanupPlan(getZombieProcesses(), killAllowed: killZombies)
+        if plan.kill {
+            for pid in plan.pids { kill(pid, SIGTERM) }
             Thread.sleep(forTimeInterval: 1)
-            for pid in pids { kill(pid, SIGKILL) }
-            actions.append("killed \(pids.count) zombie procs (\(formatMB(totalMB)) reclaimed)")
+            for pid in plan.pids { kill(pid, SIGKILL) }
         }
+        if let action = plan.action { actions.append(action) }
 
         // Give the kernel a moment to reflect freed memory before re-eval.
-        if !actions.isEmpty {
+        if freed || plan.kill {
             Thread.sleep(forTimeInterval: 1)
         }
 
@@ -805,9 +847,10 @@ enum CLI {
                                        kill zombies, then re-evaluate
           clean [--dry-run] [--kill]   reclaim DerivedData / docker / dev caches (--kill: zombies too)
           watch [--interval SECS]      stream NDJSON ticks (default 15s)
-          babysit [--target-free-mb N] [--duration MIN] [--json]
-                                       long-run watchdog: auto-cleans when
-                                       VRAM/battery/swap cross thresholds
+          babysit [--target-free-mb N] [--duration MIN] [--kill] [--json]
+                                       long-run watchdog: unloads idle models when
+                                       VRAM/battery/swap cross thresholds and
+                                       reports zombies (--kill: kill them too)
           route [--task X] [--model-size-mb N] [--privacy-only]
                 [--max-latency-ms N] [--prefer cost|quality|latency]
                                        hybrid local/cloud routing decision.
