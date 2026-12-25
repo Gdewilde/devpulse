@@ -1,0 +1,31 @@
+DevPulse/Tests/TestBuildsTests.swift
+  s_49c5feb8938461::t_4d9e376c9f82b7 1-105
+DevPulse/Sources/CLI+Disk.swift
+  s_49c5feb8938461::t_4d9e376c9f82b7 7,10,31-32
+  s_49c5feb8938461::t_586aa417e26fc8 33
+DevPulse/Sources/TestBuilds.swift
+  s_49c5feb8938461::t_4d9e376c9f82b7 1-139
+DevPulse/Sources/DiskWatch.swift
+  s_49c5feb8938461::t_4d9e376c9f82b7 98,186-197,505-512,516-519,554-559
+  s_49c5feb8938461::t_a0ddf0cf1f3a12 560
+DevPulse/Sources/CLI.swift
+  s_49c5feb8938461::t_4d9e376c9f82b7 830,834-836
+README.md
+  s_49c5feb8938461::t_5211da119628fb 135,268,461
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5f805541fceb50155cb2a8ad105c07e39f1bd05a",
+  "prompts": {},
+  "sessions": {
+    "s_49c5feb8938461": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "441a0b4e-56ba-403e-ab4c-1c320b83a00a",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
