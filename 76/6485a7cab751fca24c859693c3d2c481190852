@@ -1,0 +1,55 @@
+DevPulse/Resources/ChromeExtension/background.js
+  s_49c5feb8938461::t_99536edf6db4dc 6-11,50-58,123-210,213-216,218-222
+DevPulse/Resources/ChromeExtension/lib.js
+  s_49c5feb8938461::t_505b0b7aa25d3e 1-102
+DevPulse/Resources/ChromeExtension/manifest.json
+  s_49c5feb8938461::t_d8537a1012cc69 4-5,8-55
+DevPulse/Resources/ChromeExtension/popup.html
+  s_49c5feb8938461::t_70dabc11f76f2e 1-20
+DevPulse/Resources/ChromeExtension/popup.js
+  s_49c5feb8938461::t_2d3391706dd659 1-21
+DevPulse/Resources/ChromeExtension/store.js
+  s_49c5feb8938461::t_b0ec05f3a4f058 1-159
+DevPulse/Resources/ChromeExtension/style.css
+  s_49c5feb8938461::t_3a409b831a8485 1-50
+DevPulse/Resources/ChromeExtension/tabs.html
+  s_49c5feb8938461::t_42bfdcf8d54ae5 1-35
+DevPulse/Resources/ChromeExtension/tabs.js
+  s_49c5feb8938461::t_9f00696024c8d1 1-221
+DevPulse/Sources/CLI+Chrome.swift
+  s_49c5feb8938461::t_baaacc58c5bf36 25-27,64,108-155,157-164,166,169,171,173,175-176,183-195,197,199-203,206-207,209-210
+DevPulse/Sources/CLI.swift
+  s_3cba55e8819996::t_70257aa40719f0 866-868,870-871
+DevPulse/Sources/ChromeBridge.swift
+  s_49c5feb8938461::t_84cdf5bcf7c39d 151-197,227-228,235,248-291,344-352,366-372,378,383-385
+DevPulse/Tests/ChromeBridgeTests.swift
+  s_3cba55e8819996::t_510c64b3ea809e 104-150
+DevPulse/Tests/chrome-extension.test.mjs
+  s_49c5feb8938461::t_2feadc4bff6c43 1-51
+README.md
+  s_49c5feb8938461::t_729e49210a492a 173,176-183
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "766485a7cab751fca24c859693c3d2c481190852",
+  "prompts": {},
+  "sessions": {
+    "s_3cba55e8819996": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2bc379a-b8ba-49dc-9033-9af54b2f7603",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    },
+    "s_49c5feb8938461": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "441a0b4e-56ba-403e-ab4c-1c320b83a00a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
