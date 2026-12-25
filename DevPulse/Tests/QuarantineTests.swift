@@ -40,6 +40,19 @@ final class QuarantineRulesTests: XCTestCase {
         XCTAssertNil(why("/Users/t/Apps/web", busy: ["/Users/t/Apps/web-2"]))
     }
 
+    func testUnknownWorkingFoldersCountAsInUse() {
+        XCTAssertNotNil(QuarantineRules.refusal(path: "/Users/t/Apps/web", home: home, workingFolders: nil))
+    }
+
+    /// macOS ignores case: another spelling is the same file.
+    func testRefusedInAnyCase() {
+        for p in ["documents", "APPS", ".SSH", ".SSH/k", "backup/.Ssh/config", "x/SETTINGS.JSON", "x/ID_RSA", "x/server.PEM",
+                  "library/keychains/login.keychain-db"] {
+            XCTAssertNotNil(why("/Users/t/\(p)"), p)
+        }
+        XCTAssertNotNil(why("/Users/t/Apps/Web", busy: ["/Users/t/Apps/web/api"]))
+    }
+
     func testExpired() {
         let now = Date()
         let old = QuarantineEntry(id: "a", movedAt: now.addingTimeInterval(-8 * 86400), usesMB: 1, items: [])
@@ -63,6 +76,13 @@ final class QuarantineMoveTests: XCTestCase {
     override func tearDownWithError() throws { try? FileManager.default.removeItem(atPath: home) }
 
     private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
+
+    func testNoMoveWhenLsofFails() {
+        let r = Quarantine.move([home + "/Apps/old"], home: home, readFolders: { nil })
+        XCTAssertNil(r.entry)
+        XCTAssertEqual(r.refused.count, 1)
+        XCTAssertTrue(exists(home + "/Apps/old/src/a.txt"))
+    }
 
     func testMoveAndUndo() throws {
         let r = Quarantine.move([home + "/Apps/old", home + "/.claude.json.tmp.1.ab"], home: home, workingFolders: [])
@@ -121,6 +141,42 @@ final class QuarantineMoveTests: XCTestCase {
         XCTAssertNotNil(Quarantine.undo(id: nil, home: home).error)
         XCTAssertNotNil(Quarantine.undo(id: "nope", home: home).error)
     }
+
+    /// A symlink or another spelling must not get past the checks.
+    func testRefusesThroughSymlinkAndCase() throws {
+        let fm = FileManager.default
+        try fm.createDirectory(atPath: home + "/.ssh", withIntermediateDirectories: true)
+        fm.createFile(atPath: home + "/.ssh/k", contents: Data("k".utf8))
+        try fm.createSymbolicLink(atPath: home + "/keys", withDestinationPath: home + "/.ssh")
+        try fm.createSymbolicLink(atPath: home + "/code", withDestinationPath: home + "/Apps")
+
+        XCTAssertNil(Quarantine.move([home + "/keys/k"], home: home, workingFolders: []).entry)
+        XCTAssertNil(Quarantine.move([home + "/.SSH"], home: home, workingFolders: []).entry)
+        XCTAssertNil(Quarantine.move([home + "/apps"], home: home, workingFolders: []).entry)
+        for p in ["/Apps/OLD", "/code/old"] {
+            XCTAssertNil(Quarantine.move([home + p], home: home, workingFolders: [home + "/Apps/old/src"]).entry, p)
+        }
+        XCTAssertTrue(fm.fileExists(atPath: home + "/.ssh/k"))
+        XCTAssertTrue(fm.fileExists(atPath: home + "/Apps/old/src/a.txt"))
+    }
+
+    /// lsof prints /private/var for a home below /var.
+    func testRefusesFolderInUseByRealPath() {
+        let r = Quarantine.move([home + "/Apps/old"], home: home, workingFolders: ["/private" + home + "/Apps/old/src"])
+        XCTAssertNil(r.entry)
+    }
+
+    /// The link itself can go, and undo brings it back.
+    func testMovesASymlinkNotItsTarget() throws {
+        let fm = FileManager.default
+        let link = home + "/link"
+        try fm.createSymbolicLink(atPath: link, withDestinationPath: home + "/Apps/old")
+        let e = try XCTUnwrap(Quarantine.move([link], home: home, workingFolders: []).entry)
+        XCTAssertEqual(e.items.map(\.original), [link])
+        XCTAssertTrue(fm.fileExists(atPath: home + "/Apps/old/src/a.txt"))
+        _ = Quarantine.undo(id: nil, home: home)
+        XCTAssertEqual(try fm.destinationOfSymbolicLink(atPath: link), home + "/Apps/old")
+    }
 }
 
 final class AgentDataTests: XCTestCase {
@@ -163,5 +219,6 @@ final class ArtifactCleanTests: XCTestCase {
         let list = [a("/A/web/node_modules", 1), a("/A/api/node_modules", 1)]
         XCTAssertEqual(devArtifactsNotInUse(list, workingFolders: ["/A/web"]).map(\.path), ["/A/api/node_modules"])
         XCTAssertEqual(devArtifactsNotInUse(list, workingFolders: []).count, 2)
+        XCTAssertTrue(devArtifactsNotInUse(list, workingFolders: nil).isEmpty)
     }
 }

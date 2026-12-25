@@ -473,9 +473,11 @@ func devArtifactCleanText(_ artifacts: [DevArtifact]) -> (title: String, message
             + "\n\nThis deletes them for real. A tool fills a cache again, and node_modules needs an install. A folder that a running process works in is kept.")
 }
 
-/// Artifacts that a running process does not work in.
-func devArtifactsNotInUse(_ artifacts: [DevArtifact], workingFolders: [String]) -> [DevArtifact] {
-    artifacts.filter { a in
+/// Artifacts that a running process does not work in. None when the working
+/// folders are unknown (nil): the delete is for real.
+func devArtifactsNotInUse(_ artifacts: [DevArtifact], workingFolders: [String]?) -> [DevArtifact] {
+    guard let workingFolders else { return [] }
+    return artifacts.filter { a in
         let project = (a.path as NSString).deletingLastPathComponent
         return !workingFolders.contains { $0 == a.path || $0.hasPrefix(a.path + "/") || $0 == project }
     }
