@@ -80,7 +80,7 @@ struct MemoryStats {
         )
     }
 
-    private static func getSwapUsage() -> (used: Double, total: Double) {
+    static func getSwapUsage() -> (used: Double, total: Double) {
         var swapUsage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
         let result = sysctlbyname("vm.swapusage", &swapUsage, &size, nil, 0)
@@ -217,6 +217,7 @@ func getSSDHealth() -> SSDHealth {
     do { try proc.run() } catch {
         return SSDHealth(dataWrittenGB: 0, dataReadGB: 0, powerOnHours: 0, available: false)
     }
+    killAfter(proc, seconds: 10)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
 

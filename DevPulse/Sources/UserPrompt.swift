@@ -47,8 +47,10 @@ final class UserPrompt {
         alert.alertStyle = .warning
         for b in buttons { alert.addButton(withTitle: b) }
 
-        // DevPulse is a menu bar app: bring it forward so the alert is seen.
+        // DevPulse is a menu bar app: bring it forward so the alert is seen,
+        // and keep the alert above other windows until it is answered.
         NSApp.activate(ignoringOtherApps: true)
+        alert.window.level = .floating
 
         var timer: Timer?
         if let timeout = timeout {
@@ -177,6 +179,7 @@ enum DaemonRestartHelper {
         p.standardError = FileHandle.nullDevice
         p.standardOutput = FileHandle.nullDevice
         do { try p.run() } catch { return false }
+        killAfter(p, seconds: 15)
         p.waitUntilExit()
         return p.terminationStatus == 0
     }

@@ -1,0 +1,28 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  :root { color-scheme: light dark; }
+  body { font: 13px -apple-system, system-ui, sans-serif; margin: 0; padding: 14px 16px; width: 260px; }
+  h1 { font-size: 14px; font-weight: 600; margin: 0 0 8px; }
+  p { margin: 4px 0; color: GrayText; }
+  p strong { color: CanvasText; font-weight: 600; }
+  button { margin-top: 12px; width: 100%; padding: 7px; font: inherit; font-weight: 600; border-radius: 7px;
+           border: 0; background: #2f7d6d; color: white; cursor: pointer; }
+  button:disabled { background: GrayText; cursor: default; }
+  #done { margin-top: 8px; color: CanvasText; }
+  .note { font-size: 11.5px; margin-top: 10px; }
+</style>
+</head>
+<body>
+  <h1>DevPulse Tabs</h1>
+  <p><strong id="total">–</strong> tabs, <strong id="sleeping">–</strong> suspended</p>
+  <p><strong id="idle">–</strong> not used for 2 hours</p>
+  <button id="suspend" disabled>Suspend idle tabs</button>
+  <p id="done"></p>
+  <p class="note">Chrome's own discard: history and scroll position stay, a click reloads the tab.
+    Text you typed and did not send is lost.</p>
+  <script src="popup.js"></script>
+</body>
+</html>
