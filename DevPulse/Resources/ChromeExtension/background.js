@@ -3,8 +3,12 @@
 // DevPulse asks; this worker answers. It can list tabs, discard tabs with
 // Chrome's own discard (the tab stays in the tab strip, its history and
 // scroll position stay, a click reloads it), and add bookmarks for an
-// import. It has no host permissions and no content scripts: it cannot read
-// or change any page.
+// import. It also saves tabs to a list in this extension and closes them.
+// It has no host permissions and no content scripts: it cannot read or change
+// any page.
+
+import { groupTabs, listStats, pickTabs, realUrl, isSavable, newId } from "./lib.js";
+import * as store from "./store.js";
 
 const HOST = "com.devpulse.chrome";
 let port = null;
@@ -43,6 +47,15 @@ async function handle(msg) {
       return discard(msg.ids || []);
     case "importBookmarks":
       return importBookmarks(msg.root, msg.groups || []);
+    case "importGroups":
+      return store.importGroups(msg.groups || []);
+    case "exportGroups":
+      return { groups: await store.allGroups(), profileId: await profileId() };
+    case "savedStats":
+      return listStats(await store.allGroups());
+    case "openList":
+      await openList();
+      return { ok: true };
     default:
       throw new Error("unknown command " + msg.cmd);
   }
@@ -109,8 +122,103 @@ async function folder(parentId, title) {
   return found || chrome.bookmarks.create({ parentId, title });
 }
 
+// A name for this Chrome profile, for the backup files.
+async function profileId() {
+  const { profileId: have } = await chrome.storage.local.get("profileId");
+  if (have) return have;
+  const made = newId().slice(0, 8);
+  await chrome.storage.local.set({ profileId: made });
+  return made;
+}
+
+// MARK: saved tabs
+
+const LIST = chrome.runtime.getURL("tabs.html");
+
+async function openList(windowId) {
+  const open = (await chrome.tabs.query(windowId ? { windowId } : {})).find((t) => (t.url || "").split(/[?#]/)[0] === LIST);
+  if (open) {
+    await chrome.tabs.update(open.id, { active: true });
+    await chrome.windows.update(open.windowId, { focused: true });
+    return open;
+  }
+  return chrome.tabs.create({ url: LIST, active: true, ...(windowId ? { windowId } : {}) });
+}
+
+// Save the tabs of a scope (see pickTabs), then close them. The list is
+// written first: a tab closes only when it is in the list.
+async function save(scope) {
+  const all = await chrome.tabs.query({});
+  const [current] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (!current) return { saved: 0 };
+  const picked = pickTabs(all, scope, current);
+  if (!picked.length) return { saved: 0 };
+  const names = new Map((await chrome.tabGroups.query({})).map((g) => [g.id, { name: g.title || "", color: g.color }]));
+  await store.saveGroups(groupTabs(picked, names, Date.now()));
+
+  // Show the list. It also keeps this window open when all its tabs go.
+  if (scope !== "tab" && scope !== "selected") await openList(current.windowId);
+  else if (picked.length === all.filter((t) => t.windowId === current.windowId).length) await openList(current.windowId);
+
+  // A tab that went to another page since then is not in the list: keep it.
+  const now = new Map((await chrome.tabs.query({})).map((t) => [t.id, t.url || t.pendingUrl]));
+  const close = picked.filter((t) => now.get(t.id) === (t.url || t.pendingUrl)).map((t) => t.id);
+  await chrome.tabs.remove(close);
+  return { saved: picked.length };
+}
+
+const SCOPES = [
+  ["window", "Save all tabs in this window"],
+  ["tab", "Save this tab"],
+  ["others", "Save all tabs except this one"],
+  ["left", "Save the tabs to the left"],
+  ["right", "Save the tabs to the right"],
+  ["group", "Save this tab group"],
+  ["all", "Save all tabs in all windows"],
+];
+
+function makeMenus() {
+  chrome.contextMenus.removeAll(() => {
+    const top = chrome.contextMenus.create({ id: "top", title: "DevPulse Tabs", contexts: ["page", "action"] });
+    chrome.contextMenus.create({ id: "open", parentId: top, title: "Open the saved tabs", contexts: ["page", "action"] });
+    for (const [id, title] of SCOPES) {
+      chrome.contextMenus.create({ id: "save-" + id, parentId: top, title, contexts: ["page", "action"] });
+    }
+    chrome.contextMenus.create({ id: "link", title: "Save this link to DevPulse Tabs", contexts: ["link"] });
+  });
+}
+
+function run(name) {
+  const work = name === "open" || name === "open-list" ? openList() : save(name.replace("save-", ""));
+  work.catch((e) => console.error("DevPulse Tabs:", e));
+}
+
+chrome.commands.onCommand.addListener(run);
+chrome.contextMenus.onClicked.addListener((info) => {
+  if (info.menuItemId !== "link") return run(String(info.menuItemId));
+  const url = realUrl(info.linkUrl || "");
+  if (!isSavable(url)) return;
+  const title = info.selectionText || url;
+  store.saveGroups([{ id: newId(), name: "", createdAt: Date.now(), tabs: [{ id: newId(), url, title }] }])
+    .catch((e) => console.error("DevPulse Tabs:", e));
+});
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id) return false;
+  const work = msg.cmd === "save" ? save(msg.scope) : msg.cmd === "openList" ? openList() : null;
+  if (!work) return false;
+  work.then((r) => reply({ ok: true, ...(msg.cmd === "save" ? r : {}) }), (e) => reply({ error: String(e.message || e) }));
+  return true;
+});
+
 connect();
 chrome.runtime.onStartup.addListener(connect);
-chrome.runtime.onInstalled.addListener(connect);
+chrome.runtime.onInstalled.addListener(() => {
+  makeMenus();
+  connect();
+});
 chrome.alarms.create("devpulse-connect", { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener(connect);
+chrome.alarms.create("devpulse-trash", { periodInMinutes: 720 });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === "devpulse-trash") store.purgeTrash().catch(() => {});
+  else connect();
+});

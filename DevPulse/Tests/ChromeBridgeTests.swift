@@ -101,6 +101,53 @@ final class ChromeBridgeTests: XCTestCase {
                                     .init(url: "https://example.com/no-title", title: "")])
     }
 
+    func testOneTabBackupKeepsNamesDatesAndColors() throws {
+        let json = """
+        {"v":1,"items":[
+          {"id":"root","type":"group","groupType":"folder","childIds":["g1","g2"],"createDate":1},
+          {"id":"g1","type":"group","groupType":"window","childIds":["a","b"],"createDate":100},
+          {"id":"g2","type":"group","groupType":"tabGroup","label":"Work","color":"cyan","childIds":["c"],"createDate":200},
+          {"id":"g3","type":"group","groupType":"quickList","childIds":[],"createDate":1},
+          {"id":"a","type":"tab","url":"https://a.test","title":"A"},
+          {"id":"b","type":"tab","url":"https://b.test","title":"B"},
+          {"id":"c","type":"tab","url":"https://c.test","title":"C"}]}
+        """
+        let g = try XCTUnwrap(OneTabImport.parseBackup(Data(json.utf8)))
+        XCTAssertEqual(g.map(\.name), ["Work", ""])  // newest first
+        XCTAssertEqual(g[0].color, "cyan")
+        XCTAssertNil(g[1].color)
+        XCTAssertEqual(g[1].createdAt, 100)
+        XCTAssertEqual(g[1].items.map(\.url), ["https://a.test", "https://b.test"])
+        XCTAssertNil(OneTabImport.parseBackup(Data("https://a.test | A".utf8)))
+    }
+
+    func testSavedTabsBackupFileReadsBack() throws {
+        let reply: [String: Any] = ["profileId": "ab12", "groups": [
+            ["id": "g", "name": "Trip", "createdAt": 5, "color": "red", "tabs": [["id": "t", "url": "https://a.test", "title": "A"]]]]]
+        let g = try XCTUnwrap(OneTabImport.parseBackup(try XCTUnwrap(SavedTabsBackup.file(from: reply))))
+        XCTAssertEqual(g, [.init(name: "Trip", items: [.init(url: "https://a.test", title: "A")], id: "g", createdAt: 5, color: "red")])
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("dp-saved-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for day in 0..<9 { SavedTabsBackup.write(reply, to: dir, now: now.addingTimeInterval(Double(day) * 86_400)) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, SavedTabsBackup.keep)
+        // An empty list, or a profile name that is a path, writes nothing.
+        SavedTabsBackup.write(["profileId": "ab12", "groups": [[String: Any]]()], to: dir, now: now.addingTimeInterval(99 * 86_400))
+        SavedTabsBackup.write(["profileId": "../x", "groups": reply["groups"]!], to: dir, now: now)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: dir.path).count, SavedTabsBackup.keep)
+        XCTAssertEqual(SavedTabsBackup.expired(["zz-2026-01-01.json"], profile: "ab12"), [])
+    }
+
+    func testSplitGroupKeepsItsIdAndTextGroupsHaveNoName() {
+        let items = (0..<100).map { OneTabImport.Item(url: "https://example.com/\($0)", title: "t") }
+        let g = OneTabImport.forSavedList([.init(name: "Group 1", items: items)], fromText: true, now: now)
+        XCTAssertEqual(g[0].name, "")
+        let batches = OneTabImport.batches(g, maxBytes: 2_000)
+        XCTAssertGreaterThan(batches.count, 1)
+        XCTAssertEqual(Set(batches.flatMap { $0 }.map(\.id)).count, 1)
+        XCTAssertEqual(batches.flatMap { $0 }.flatMap(\.items), items)
+    }
+
     func testOneTabWindowsLineEndings() {
         XCTAssertEqual(OneTabImport.parse("https://a.b | A\r\n\r\nhttps://c.d | C\r\n").count, 2)
     }
