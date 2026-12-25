@@ -1,0 +1,51 @@
+:root { color-scheme: light dark; --line: light-dark(#ddd, #3a3a3c); --dim: light-dark(#666, #a0a0a5); --accent: light-dark(#0a60c2, #6cb0ff); --hover: light-dark(#f2f4f7, #2a2a2d); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { font: 13px/1.45 system-ui, sans-serif; margin: 0; background: light-dark(#fff, #1c1c1e); color: light-dark(#1c1c1e, #ececee); }
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+button:hover:enabled { background: var(--hover); }
+button:disabled { opacity: .45; cursor: default; }
+button.main { font-weight: 600; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.popup { width: 270px; padding: 6px; }
+.popup button { display: flex; justify-content: space-between; width: 100%; border: 0; padding: 7px 9px; text-align: left; }
+.popup hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+.popup p { margin: 0 9px; }
+.popup .note { font-size: 11.5px; color: var(--dim); }
+.count { color: var(--dim); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+.list { max-width: 980px; margin: 0 auto; padding: 0 20px 80px; }
+header { position: sticky; top: 0; z-index: 1; background: inherit; padding: 16px 0 10px; border-bottom: 1px solid var(--line); display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 14px; }
+h1 { font-size: 18px; margin: 0; }
+#stats { margin: 0; color: var(--dim); }
+#search { flex: 1 1 260px; font: inherit; padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+[aria-pressed=true] { background: var(--hover); font-weight: 600; }
+.empty { color: var(--dim); padding: 40px 0; text-align: center; }
+.group { padding: 14px 0; border-bottom: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 260px; }
+.head { display: flex; align-items: center; gap: 10px; margin-bottom: 4px; }
+.name { font: inherit; font-weight: 600; color: inherit; background: none; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; margin-left: -6px; flex: 0 1 280px; min-width: 80px; }
+.name:hover, .name:focus { border-color: var(--line); }
+.name::placeholder { color: inherit; opacity: 1; }
+.date { color: var(--dim); flex: 1; }
+ul { list-style: none; margin: 0; padding: 0; }
+li { display: flex; align-items: center; gap: 8px; padding: 3px 0; border-top: 2px solid transparent; }
+li:hover { background: var(--hover); }
+li a, li .plain { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--accent); text-decoration: none; }
+li .plain { color: var(--dim); }
+li a:hover { text-decoration: underline; }
+li button { border: 0; padding: 0 8px; opacity: 0; }
+li:hover button, li button:focus-visible { opacity: 1; }
+li.over { border-top-color: var(--accent); }
+section.over { background: var(--hover); }
+[data-color] .head::before { content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--dot, grey); }
+[data-color=blue] { --dot: #1a73e8; } [data-color=red] { --dot: #d93025; } [data-color=yellow] { --dot: #f9ab00; } [data-color=green] { --dot: #188038; }
+[data-color=pink] { --dot: #d01884; } [data-color=purple] { --dot: #a142f4; } [data-color=cyan] { --dot: #007b83; } [data-color=orange] { --dot: #fa903e; }
+dialog { width: min(720px, 92vw); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+dialog h2 { font-size: 16px; margin: 0; }
+textarea { width: 100%; font: 12px/1.4 ui-monospace, monospace; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; }
+#toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: light-dark(#1c1c1e, #ececee); color: light-dark(#fff, #1c1c1e); border-radius: 8px; padding: 8px 14px; display: flex; gap: 12px; align-items: center; }
+#toast button { border: 0; font-weight: 700; padding: 2px 6px; }
+#toast button:hover { background: none; text-decoration: underline; }

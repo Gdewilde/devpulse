@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "DevPulse Tabs",
-  "version": "1.1.0",
-  "description": "Lets the DevPulse menu bar app suspend tabs you do not use, with Chrome's own discard. History stays. No access to page content.",
+  "version": "1.2.0",
+  "description": "Saves your tabs to a list and closes them, and lets the DevPulse menu bar app suspend tabs you do not use. No access to page content.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAl+n5/ToxjgPobFMT61mP8qVDpMZL6b67s5+aR8eusph01HnBntaHxoenxbiTqHU52N935nZ2Awc2pZNrGXhpTiv7MiNjtT69gs3POGgoR3v9fcHXr/eQU7m1VMf85TmvWOSbhM3jPa0XtlOXVS+Kt5xWZyni4zJsT9JPq1ZbuHf1eyd8VNR4N6OCaXDi9B7npO68ZB+ESeQi8Bd2iLrAalqwbpgMd0mZXP1UzXyn5saV5T4Ynshj3SkZQU6rtDkZriSEqBmFqKzxvZ4dATXNngGd1+sglm31kQdlp+OoPQcgTWIu3fFIdv+zJJzYzQPEs/NGqvwfbF2j8/FGbbxCHQIDAQAB",
   "minimum_chrome_version": "121",
   "icons": {
@@ -23,9 +23,44 @@
     "tabs",
     "nativeMessaging",
     "alarms",
-    "bookmarks"
+    "bookmarks",
+    "storage",
+    "unlimitedStorage",
+    "contextMenus",
+    "tabGroups",
+    "favicon"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "commands": {
+    "open-list": {
+      "suggested_key": {
+        "default": "Alt+Shift+2"
+      },
+      "description": "Open the saved tabs"
+    },
+    "save-window": {
+      "description": "Save all tabs in this window"
+    },
+    "save-tab": {
+      "description": "Save this tab"
+    },
+    "save-others": {
+      "description": "Save all tabs except this one"
+    },
+    "save-left": {
+      "description": "Save the tabs to the left"
+    },
+    "save-right": {
+      "description": "Save the tabs to the right"
+    },
+    "save-group": {
+      "description": "Save this tab group"
+    },
+    "save-all": {
+      "description": "Save all tabs in all windows"
+    }
   }
 }
