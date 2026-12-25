@@ -856,8 +856,12 @@ enum CLI {
                                        which Chrome profiles are connected
           tabs [--suspend] [--hours N] Chrome tabs not used for 2 h; --suspend
                                        discards them (history stays)
+               [--saved] [--export FILE]
+                                       open the saved tabs, or write them to a
+                                       backup file
           onetab-import [FILE]         OneTab "Export URLs" text (clipboard,
-                                       file or stdin) to Chrome bookmarks
+                        [--bookmarks]  file or stdin) or a backup file to the
+                                       saved tabs, or to Chrome bookmarks
           offenders [--days N]         processes that keep causing memory or
                                        disk trouble, with the usual fix
           worktrees [--clean] [--all]  git worktrees under ~/Apps that are merged
