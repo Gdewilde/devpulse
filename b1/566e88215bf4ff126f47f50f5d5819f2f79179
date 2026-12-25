@@ -1,0 +1,43 @@
+DevPulse/Sources/CLI+Render.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 27,48,64-67
+DevPulse/Sources/CLI.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 16,49,804-807
+  s_2128b762a69cd4::t_43b95ce6212fcc 18
+DevPulse/Sources/AppState.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 80-81
+DevPulse/Sources/OffenderLog.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 72
+DevPulse/Sources/DevServers.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 1-232
+DevPulse/Tests/DevServersTests.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 1-124
+DevPulse/Sources/DevServerSection.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 1-71
+DevPulse/Sources/CLI+Servers.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 1-67
+DevPulse/Sources/DevPulseApp.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 369,374,881-900
+  s_2128b762a69cd4::t_5fccb3e7e3c424 901-902
+DevPulse/Sources/PopoverView.swift
+  s_2128b762a69cd4::t_9f60370b4e91ee 64-68,2936
+README.md
+  s_2128b762a69cd4::t_9f60370b4e91ee 70-76
+DevPulse/Tests/CLISubcommandTests.swift
+  s_2128b762a69cd4::t_04d85ee269cdd8 1-27
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b1566e88215bf4ff126f47f50f5d5819f2f79179",
+  "prompts": {},
+  "sessions": {
+    "s_2128b762a69cd4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "5586531a-7e70-456f-ba62-dd13086c54c4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
