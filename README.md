@@ -163,10 +163,17 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM â€
 - One button (in the Chrome row, and under the verdict when memory is short) suspends the tabs you did not use for 2 hours. It uses Chrome's own discard: the tab stays in the tab strip, its back/forward history and scroll position stay, and a click reloads it.
 - It never suspends the tab you see in a window, a pinned tab, a tab that plays sound, a tab Chrome keeps active for you, or a page that is not a web page.
 - DevPulse measures Chrome's memory before and after, and says how much it freed.
-- This needs the small **DevPulse Tabs** extension (in `DevPulse/Resources/ChromeExtension`). It has no site access and no content scripts, so it cannot read any page. Its permissions: tab titles and URLs, bookmarks (for the OneTab import), and native messaging to talk to DevPulse.
+- This needs the small **DevPulse Tabs** extension (in `DevPulse/Resources/ChromeExtension`). It has no site access and no content scripts, so it cannot read any page. Its permissions: tab titles and URLs, tab groups, site icons, its own storage, a context menu, bookmarks (for the bookmark import), and native messaging to talk to DevPulse.
 - Set up: `devpulse chrome setup` (or "Set up tab suspend" in the Chrome row), then in `chrome://extensions` turn on Developer mode and click "Load unpacked". Check with `devpulse chrome status`.
 - CLI: `devpulse tabs` lists the idle tabs; `devpulse tabs --suspend [--hours N]` suspends them.
-- **Leave OneTab:** in OneTab, use "Export / Import URLs" and copy the text. `devpulse onetab-import` (reads the clipboard, a file, or stdin) adds each OneTab group as a bookmark folder under Other bookmarks / "OneTab import <date>". Running it again skips links that are already there. After that you can remove OneTab, which can read and change all your data on all websites.
+
+**Saved tabs (replaces OneTab)** _(v1.8)_
+- Click the DevPulse Tabs icon to save tabs to a list and close them: this window, this tab, the selected tabs, a tab group, the tabs to the left or right, all except this one, or all windows. The same actions are in the context menu, and you can give them shortcuts in `chrome://extensions/shortcuts`. Option-Shift-2 opens the list.
+- Pinned tabs, incognito tabs, files and `chrome://` pages stay open. The same page can be in more than one group. A Chrome tab group keeps its name and color.
+- The list has search, group names, drag and drop, and "Open all". An opened or deleted tab goes to the trash for 30 days, with an undo.
+- The list stays on your Mac. DevPulse writes a backup once a day to `~/Library/Application Support/DevPulse/saved-tabs` and keeps 7 for each Chrome profile. Chrome deletes the list when you remove the extension: `devpulse onetab-import <backup file>` brings it back.
+- CLI: `devpulse tabs --saved` opens the list; `devpulse tabs --export FILE` writes a backup.
+- **Leave OneTab:** in OneTab, use "Export / Import URLs" and copy the text. `devpulse onetab-import` (reads the clipboard, a file, or stdin) adds the groups to the saved tabs. Running it again skips groups that are already there. Links of a tab suspender get their real address back. `--bookmarks` makes bookmark folders instead. After that you can remove OneTab, which can read and change all your data on all websites.
 
 **Auto-Update**
 - Checks GitHub releases on launch
