@@ -4,9 +4,10 @@ import Foundation
 
 extension CLI {
 
-    /// `devpulse disk [--clean [--node-modules]] [--json]`: free space, quick
+    /// `devpulse disk [--clean [--node-modules] [--test-builds]] [--json]`: free space, quick
     /// wins, and with --clean the safe ones deleted (the flag is the yes).
     /// --node-modules also deletes node_modules not touched in 30 days.
+    /// --test-builds also empties .cache/test-builds in idle projects.
     static func runDisk(flags: [String], json: Bool) -> Int32 {
         guard let s = currentDiskStatus() else {
             fputs("devpulse: cannot read disk space\n", stderr)
@@ -26,6 +27,9 @@ extension CLI {
             }
             results.append(CleanupResult(action: "Stale node_modules", freedMB: freed,
                                          detail: "Removed \(nm.paths.count) folders", success: freed > 0))
+        }
+        if clean, flags.contains("--test-builds"), let b = wins.first(where: { $0.kind == .testBuilds }) {
+            results.append(TestBuilds.clean(projects: b.paths))
         }
         if clean {
             let freed = results.reduce(0) { $0 + $1.freedMB }
