@@ -13,9 +13,9 @@ import Foundation
 enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
-        "status", "processes", "zombies", "ports", "ai", "clean", "watch",
+        "status", "processes", "zombies", "ports", "servers", "ai", "clean", "watch",
         "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
-        "help", "--help", "-h", "version", "--version",
+        "render-popover", "help", "--help", "-h", "version", "--version",
     ]
 
     /// Returns true if argv looks like a CLI invocation. The app's @main
@@ -46,6 +46,7 @@ enum CLI {
         case "processes":         return runProcesses(flags: flags, json: json)
         case "zombies":           return runZombies(flags: flags, json: json)
         case "ports":             return runPorts(json: json)
+        case "servers":           return runServers(flags: flags, json: json)
         case "ai":                return runAI(json: json, flags: flags)
         case "clean":             return runClean(flags: flags, json: json)
         case "watch":             return runWatch(flags: flags)
@@ -800,6 +801,10 @@ enum CLI {
           processes [-n N]             top memory consumers grouped by app
           zombies [--kill] [--min-mb N]  orphaned procs / stale LSPs / watchers
           ports                        listening dev ports + conflicts
+          servers [--days N] [--stop [PORT]]
+                                       dev servers older than a day, with the
+                                       memory they hold (swap included); --stop
+                                       ends all that have no open connection
           ai [--before-load <MB>]      Ollama + AI memory budget; pre-flight check
                                        add --auto-clean to unload idle models and
                                        kill zombies, then re-evaluate

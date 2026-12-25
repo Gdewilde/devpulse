@@ -67,6 +67,13 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM â€
 - Flags system conflicts (AirPlay Receiver on :5000)
 - One-click kill to free a port
 
+**Old Dev Servers**
+- Lists dev servers (Next.js, Vite, Astro, `http.server` and more) that are older than one day, with the folder, port, age and memory
+- Counts swapped memory: a server that shows 6 MB in `ps` can hold 3 GB
+- One Stop button per server, and one for all servers with no open connection. DevPulse asks first
+- Does not list servers that launchd or another app keeps alive
+- `devpulse servers` shows the same list; `devpulse servers --stop PORT` stops one
+
 **Dev Disk Usage**
 - Scans node_modules with staleness detection (last modified vs project activity)
 - Homebrew, Cargo, Gradle, pip, CocoaPods, npm, Yarn, pnpm, Bun caches
@@ -136,7 +143,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM â€
 - Agent sessions that run in Orca are linked to their Orca terminal by folder: the popover row shows "Orca", the session name is the tab title, and the terminal's last output counts as activity. Click a session row (or `devpulse show <pid or words>`) to bring it forward: the Orca terminal (`orca terminal switch`), or for other sessions the app that started it (Ghostty, Terminal, VS Code). When two Orca terminals share a folder, DevPulse makes no link
 - `devpulse dupes [pathâ€¦]` finds identical files of 100 MB or more (same size, same first and last 1 MB, same SHA-256). `--clone` makes each copy an APFS clone of the oldest one: every file stays with its own name, dates, permissions and tags, the space is shared, and an edit to one does not change the other. A copy that changed during the scan, has hard links, is locked or changed in the last 10 minutes is not touched. With no path it looks in Desktop, Downloads, Documents, Movies, Pictures and Music; name a code folder (`devpulse dupes ~/Apps`) to scan it too. It skips node_modules, build folders, app bundles and photo libraries
 - `devpulse agent-files` also lists Orca worktrees that nobody used for 14 days (or archived), with no terminal and no process in them, and Orca scratch folders older than 7 days. `--orca` removes those worktrees with Orca's own `orca worktree rm`, which refuses uncommitted work and keeps the branch; DevPulse never deletes an Orca folder itself
-- Screen capture that never stops: when replayd uses 30% CPU or more in three samples in a row (15 minutes), DevPulse sends one notice (at most every 6 hours) with the likely client, usually a browser tab or extension, and the fix. `devpulse doctor` shows it too
+- Screen capture that never stops: when replayd uses 30% CPU or more in three samples in a row (15 minutes), DevPulse sends one notice (at most every 6 hours) with the likely cause and the fix. The usual cause is a second Chrome that a browser test started (Playwright with the installed Chrome); DevPulse names the program that started it. `devpulse doctor` shows it too
 - `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
 - `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
 - Each 30 minutes DevPulse also measures the size of the busiest folders. The disk prompt, doctor and the popover ("Grows fast") name the folders that grew 1 GB or more in 2 hours. `devpulse churn` lists each measured folder with its growth
