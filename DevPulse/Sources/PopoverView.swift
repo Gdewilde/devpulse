@@ -1560,7 +1560,7 @@ struct AIMemorySection: View {
 
                     // Context window estimates
                     if budget.availableForAIMB > 512 || budget.reclaimableFromIdleMB > 0 {
-                        Text("MAX CONTEXT (ESTIMATE)")
+                        Text("MAX CONTEXT AT Q4 (ESTIMATE)")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.tertiary)
                             .textCase(.uppercase)
@@ -1594,18 +1594,15 @@ struct AIMemorySection: View {
     }
 
 
-    @ViewBuilder
     private func contextRow(_ name: String, _ tokens: Int) -> some View {
-        if tokens > 0 {
-            HStack {
-                Text(name)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(formatTokens(tokens))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(tokens >= 8192 ? Color.primary : Color.orange)
-            }
+        HStack {
+            Text(name)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(tokens > 0 ? formatTokens(tokens) : "does not fit")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(tokens >= 8192 ? Color.primary : Color.orange)
         }
     }
 
