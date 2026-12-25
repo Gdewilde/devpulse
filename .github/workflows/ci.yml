@@ -32,3 +32,14 @@ jobs:
 
       - name: Test
         run: swift test
+
+  # The rules of the DevPulse Tabs extension. They need only Node, so this job
+  # runs on Linux and does not wait for a macOS runner.
+  extension-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: node --test DevPulse/Tests/chrome-extension.test.mjs
