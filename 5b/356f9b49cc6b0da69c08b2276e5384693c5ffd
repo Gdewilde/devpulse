@@ -1,0 +1,23 @@
+DevPulse/Sources/OllamaMonitor.swift
+  s_3cba55e8819996::t_c8a8acaf569c68 687-694,696-697,704
+DevPulse/Sources/PopoverView.swift
+  s_3cba55e8819996::t_3db2dcae53430e 1610-1611
+DevPulse/Tests/KVCacheEstimateTests.swift
+  s_3cba55e8819996::t_11c1cb33d3b902 42-49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5b356f9b49cc6b0da69c08b2276e5384693c5ffd",
+  "prompts": {},
+  "sessions": {
+    "s_3cba55e8819996": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2bc379a-b8ba-49dc-9033-9af54b2f7603",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
