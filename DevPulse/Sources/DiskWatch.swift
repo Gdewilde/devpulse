@@ -95,7 +95,7 @@ struct QuickWin {
         case packageCaches, dockerBuildCache, staleDerivedData
         case staleNodeModules, gitWorktrees, localSnapshots, downloads
         case personalFiles, leftoverFolders, staleTmp, toolDownloads, oldNodeVersions, trash
-        case toolPrune
+        case toolPrune, testBuilds
     }
 
     let kind: Kind
@@ -181,6 +181,18 @@ func scanQuickWins() -> [QuickWin] {
         wins.append(QuickWin(kind: .gitWorktrees, title: "\(wt.removable.count) git worktrees that can go (\(top))", sizeMB: wt.removableMB,
                              detail: "Merged or idle, with all work in commits. The branches stay. See them with: devpulse worktrees",
                              safe: false, paths: wt.removable.map(\.path), worktrees: wt))
+    }
+
+    let builds = TestBuilds.scan(home: home)
+    let buildsMB = builds.reduce(0) { $0 + $1.sizeMB }
+    if buildsMB >= 1024 {
+        let hours = { (d: Date) in Int(Date().timeIntervalSince(d) / 3600) }
+        wins.append(QuickWin(kind: .testBuilds, title: "Old test builds in \(builds.count) idle project folder\(builds.count == 1 ? "" : "s")",
+                             sizeMB: buildsMB,
+                             detail: "The tests make them again. Only the builds go: the worktrees and your changes stay. Delete with: devpulse disk --clean --test-builds",
+                             safe: false, paths: builds.map(\.project),
+                             items: builds.map { DiskFind(path: $0.path, sizeMB: $0.sizeMB,
+                                                          note: "\(($0.project as NSString).lastPathComponent), idle \(hours($0.modified)) h", modified: $0.modified) }))
     }
 
     let snapshots = localSnapshotCount()
@@ -490,10 +502,21 @@ final class DiskWatch {
             lines.insert(t, at: lines.count - 1)
         }
 
-        enum Choice { case clean, always, cleanAndWorktrees, notNow }
+        let buildsWin = wins.first { $0.kind == .testBuilds }
+        if buildsWin != nil {
+            var t = "\"Also delete test builds\" empties the .cache/test-builds folders of idle projects. The tests make the builds again. DevPulse checks each folder again just before it goes."
+            if snapshots { t += " It also thins the Time Machine local snapshots, so that the space comes back now. The backups on your backup disk stay." }
+            lines.insert(t, at: lines.count - 1)
+        }
+
+        enum Choice { case clean, always, cleanAndBuilds, cleanAndWorktrees, notNow }
         var choices: [(String, Choice)] = []
         if safeMB > 0 { choices.append(("Clean safe items (\(formatMB(safeMB)))", .clean)) }
         if offerAlways { choices.append(("Always clean safe items", .always)) }
+        if let b = buildsWin {
+            let total = safeMB + (b.sizeMB ?? 0)
+            choices.append((safeMB > 0 ? "Also delete test builds (\(formatMB(total)))" : "Delete test builds (\(formatMB(total)))", .cleanAndBuilds))
+        }
         if let w = worktreeWin {
             let total = safeMB + (w.sizeMB ?? 0)
             choices.append((safeMB > 0 ? "Also remove worktrees (\(formatMB(total)))" : "Remove worktrees (\(formatMB(total)))", .cleanAndWorktrees))
@@ -527,6 +550,13 @@ final class DiskWatch {
                         let results = cleanSafeQuickWins(safe)
                         freed += results.reduce(0) { $0 + $1.freedMB }
                         parts.append(contentsOf: results.map(\.action))
+                    }
+                    if choice == .cleanAndBuilds, let b = buildsWin {
+                        let r = TestBuilds.clean(projects: b.paths)
+                        freed += r.freedMB
+                        parts.append("test builds: \(r.detail)")
+                        // The user clicked this choice: a password dialog is expected.
+                        if snapshots && r.success && thinLocalSnapshots() { parts.append("local snapshots thinned") }
                     }
                     if choice == .cleanAndWorktrees, let report = worktreeWin?.worktrees {
                         let r = WorktreeCleaner.clean(report)

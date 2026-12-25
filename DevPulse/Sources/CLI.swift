@@ -822,11 +822,13 @@ enum CLI {
                  [--wait] [--timeout 2h] [--interval 30s]
                                        admission check before heavy work.
                                        Exits 0=fits, 1=doesn't, 2=timed out
-          disk [--clean] [--node-modules]
+          disk [--clean] [--node-modules] [--test-builds]
                                        free disk space and quick wins; --clean
                                        deletes only the safe ones (package
                                        caches, Docker build cache, old DerivedData);
-                                       add --node-modules for ones idle 30+ days
+                                       add --node-modules for ones idle 30+ days,
+                                       --test-builds for old test builds
+                                       (.cache/test-builds) in idle projects
           prune [--clean] [--only a,b] each tool's own cache prune (docker, pnpm,
                                        uv, brew, npm, yarn, bun, go, pip,
                                        simulators); skips a tool that is
