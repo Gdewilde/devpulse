@@ -684,16 +684,24 @@ struct AIMemoryBudget {
         }
     }
 
+    /// Context limit in tokens of the same representative models.
+    /// Source: `context_length` in the GGUF header of the Ollama registry
+    /// files, read one case: qwen2.5 3b, 7b, 14b and 32b 32,768;
+    /// llama3.3:70b and llama3.1:405b 131,072. Other models differ.
+    static func contextLimit(modelParamB: Int) -> Int {
+        modelParamB <= 32 ? 32_768 : 131_072
+    }
+
     /// Max context tokens that fit in the free AI memory after the Q4_K_M
-    /// weights are loaded. 0 means that the weights alone do not fit.
-    /// Compute buffers and the model's own context limit are not included.
+    /// weights are loaded, up to the model's own context limit. 0 means that
+    /// the weights alone do not fit. Compute buffers are not included.
     func maxContextTokens(modelParamB: Int, kvCache: KVCacheType = .f16) -> Int {
         let kvCostPerKTokenMB = Self.kvCostPerKTokenMB(modelParamB: modelParamB, kvCache: kvCache)
         let freeMB = availableForAIMB + reclaimableFromIdleMB
         let availableMB = Double(freeMB - Self.q4WeightsMB(modelParamB: modelParamB))
         guard kvCostPerKTokenMB > 0, availableMB > 0 else { return 0 }
         let kTokens = availableMB / kvCostPerKTokenMB
-        return Int(kTokens * 1024)
+        return min(Int(kTokens * 1024), Self.contextLimit(modelParamB: modelParamB))
     }
 
     /// Build from current system state.

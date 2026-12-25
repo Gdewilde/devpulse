@@ -1607,8 +1607,8 @@ struct AIMemorySection: View {
     }
 
     private func formatTokens(_ tokens: Int) -> String {
-        if tokens >= 1_000_000 { return String(format: "%.0fM tokens", Double(tokens) / 1_000_000) }
-        if tokens >= 1_000 { return String(format: "%.0fK tokens", Double(tokens) / 1_000) }
+        // 1K = 1,024 tokens, as in model names: 32,768 is "32K".
+        if tokens >= 1_024 { return "\(tokens / 1_024)K tokens" }
         return "\(tokens) tokens"
     }
 }

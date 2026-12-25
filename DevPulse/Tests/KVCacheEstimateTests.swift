@@ -39,6 +39,14 @@ final class KVCacheEstimateTests: XCTestCase {
         XCTAssertGreaterThan(budget(freeMB: 16_384).maxContextTokens(modelParamB: 14), 0)
     }
 
+    func testContextStopsAtTheModelLimit() {
+        XCTAssertEqual(budget(freeMB: 131_072).maxContextTokens(modelParamB: 7), 32_768)
+        XCTAssertEqual(budget(freeMB: 131_072).maxContextTokens(modelParamB: 32), 32_768)
+        XCTAssertEqual(budget(freeMB: 131_072).maxContextTokens(modelParamB: 70), 131_072)
+        // Under the limit, memory decides.
+        XCTAssertLessThan(budget(freeMB: 5_120).maxContextTokens(modelParamB: 7), 32_768)
+    }
+
     func testMonotonicInFreeMemory() {
         for size in [7, 14, 32, 70] {
             var previous = -1
