@@ -56,15 +56,17 @@ final class PerformanceRegressionTests: XCTestCase {
             manager.snapshots.append(AppSnapshot(apps: apps, timestamp: Date()))
         }
 
-        let start = Date()
+        // CPU time of this thread, not wall time: on a busy Mac the wall time
+        // goes over the limit with no regression.
+        let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         _ = manager.detectPatterns()
-        let elapsed = Date().timeIntervalSince(start)
+        let elapsed = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start) / 1e9
 
         // Even in debug mode this runs in well under a second after the
         // Set<String> → String key fix. Pre-fix it took 30+ seconds.
         XCTAssertLessThan(
             elapsed, 5.0,
-            "detectPatterns() took \(elapsed)s — likely regressed back to Set<String> dict keys."
+            "detectPatterns() used \(elapsed)s of CPU — likely regressed back to Set<String> dict keys."
         )
     }
 
