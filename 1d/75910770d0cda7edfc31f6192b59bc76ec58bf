@@ -1,0 +1,19 @@
+DevPulse/Tests/PerformanceRegressionTests.swift
+  s_95127d38b724ea::t_9914040605c6e2 59-61,63,69
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1d75910770d0cda7edfc31f6192b59bc76ec58bf",
+  "prompts": {},
+  "sessions": {
+    "s_95127d38b724ea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "08979193-3993-4212-9d62-766e9d9e1d84",
+        "model": "unknown"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
