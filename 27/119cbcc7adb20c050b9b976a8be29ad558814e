@@ -1,0 +1,23 @@
+DevPulse/Sources/CLI+Arguments.swift
+  s_95127d38b724ea::t_f780409e75f2c9 1-82
+DevPulse/Sources/CLI.swift
+  s_95127d38b724ea::t_ea51cbeb6b1d5d 44-45
+DevPulse/Tests/CLIArgumentsTests.swift
+  s_95127d38b724ea::t_6853a6eb234df7 1-56
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "27119cbcc7adb20c050b9b976a8be29ad558814e",
+  "prompts": {},
+  "sessions": {
+    "s_95127d38b724ea": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "08979193-3993-4212-9d62-766e9d9e1d84",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
