@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>DevPulse Tabs</title>
+<link rel="stylesheet" href="style.css">
+<body class="popup">
+<button data-scope="window" class="main">Save all tabs in this window</button>
+<button data-scope="tab">Save this tab</button>
+<button data-scope="selected">Save the selected tabs</button>
+<button data-scope="group">Save this tab group</button>
+<button data-scope="others">Save all tabs except this one</button>
+<button data-scope="left">Save the tabs to the left</button>
+<button data-scope="right">Save the tabs to the right</button>
+<button data-scope="all">Save all tabs in all windows</button>
+<hr>
+<button id="open">Open the saved tabs</button>
+<hr>
+<button id="suspend" disabled>Suspend idle tabs</button>
+<p id="memory" class="note"></p>
+<p id="message" role="status"></p>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

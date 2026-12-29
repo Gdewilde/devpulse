@@ -133,6 +133,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 **Disk, worktrees and repeat offenders** _(v1.8)_
 - Free disk space is memory too: macOS grows swap in files on the boot disk. DevPulse checks free space every 5 minutes, and treats a disk that will be full within 6 hours as low. When the disk is full within 12 hours, a notification (no prompt) names the rate and the folders that grew, at most once in 6 hours
 - When the disk is low, it lists the quick wins and asks before it deletes anything. The one-click clean takes only items that come back by themselves: package caches, Docker build cache, old DerivedData
+- It finds old test builds (`.cache/test-builds`) in projects that are idle for 6 hours, and deletes them only after a yes. It skips a folder that a process uses, that git does not ignore, or that holds other files
 - It also recommends what it never deletes by itself, each item with its size, path and how to remove it: folders in `~/Apps` with no git and no project file (what a removed worktree leaves behind), large old files on the Desktop and in Downloads (screen recordings, videos, installers, archives, downloads that did not finish), folders in `/private/tmp` not changed in 2 days, browsers that Puppeteer, Playwright and Cypress downloaded, old Node versions in nvm (it keeps the default and the newest of each major version), and a full Trash. Files in the Trash, and then in the Time Machine local snapshots, still take the space: DevPulse says so, with the commands that free it
 - `devpulse worktrees` finds git worktrees that can go: merged or idle, with all work in commits, not in use, not locked, not made by Orca, and with no work that `git worktree remove` would delete without a warning. Git deletes ignored files, and with `status.showUntrackedFiles=no` also untracked files, so DevPulse checks these itself: untracked files, files marked skip-worktree, the content of each tracked file (read in full, so fsmonitor or `core.trustctime=false` cannot hide an edit), a worktree or `.git` folder nested inside, files that cannot be deleted, commits that only the worktree's own reflog holds, and each ignored file. A worktree with a rebase, merge or other operation in progress, a disk mounted inside, or tracked files with a clean filter stays. DevPulse never runs `git worktree prune`: it only shows worktrees whose folder is gone, because prune can delete commits that only their git data holds. An ignored file must be rebuildable (a whole `node_modules` or `.next` folder; a `build`, `dist`, `target` or `.venv` folder next to the manifest of the tool that makes it; or a symlink) or the same as in the main checkout (a `.env`, a local database, notes in `tmp/`). Before a removal, DevPulse moves the worktree aside (`git worktree move` to `<path>.devpulse-removing`), checks it again there, and only then removes it. A tool that still writes to the old path gets an error, not a silent loss. If a run stops while a worktree is aside, the next `--clean` moves it back. It does so only when the worktree is still exactly where DevPulse put it and is not locked. Only one clean runs at a time. Files in a submodule folder that is not set up, and a per-worktree `core.worktree`, also keep a worktree. `--clean` removes them with `git worktree remove` (the branches stay). `--thin-snapshots` also thins the Time Machine local snapshots that still hold the removed files
 - `devpulse prune` runs each tool's own cache prune: Docker build cache older than 7 days, `pnpm store prune`, `uv cache prune`, `brew cleanup --prune=7`, and the npm, Yarn, Bun, Go and pip caches and unavailable iOS simulators. It never deletes a cache folder itself: `pnpm store prune` keeps the packages that projects link to, while a deleted store frees little (node_modules shares its files) and makes the next install download everything. The uv, Go and simulator prunes are also in the safe clean that the disk watch offers when the disk is low, so the "Always" rule covers them. A tool that is working (an install, a build) is skipped. Without `--clean` it only measures; `--only pnpm,uv` picks tools. Each run is measured before and after and logged
@@ -171,10 +172,17 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - One button (in the Chrome row, and under the verdict when memory is short) suspends the tabs you did not use for 2 hours. It uses Chrome's own discard: the tab stays in the tab strip, its back/forward history and scroll position stay, and a click reloads it.
 - It never suspends the tab you see in a window, a pinned tab, a tab that plays sound, a tab Chrome keeps active for you, or a page that is not a web page.
 - DevPulse measures Chrome's memory before and after, and says how much it freed.
-- This needs the small **DevPulse Tabs** extension (in `DevPulse/Resources/ChromeExtension`). It has no site access and no content scripts, so it cannot read any page. Its permissions: tab titles and URLs, bookmarks (for the OneTab import), and native messaging to talk to DevPulse.
+- This needs the small **DevPulse Tabs** extension (in `DevPulse/Resources/ChromeExtension`). It has no site access and no content scripts, so it cannot read any page. Its permissions: tab titles and URLs, tab groups, site icons, its own storage, a context menu, bookmarks (for the bookmark import), and native messaging to talk to DevPulse.
 - Set up: `devpulse chrome setup` (or "Set up tab suspend" in the Chrome row), then in `chrome://extensions` turn on Developer mode and click "Load unpacked". Check with `devpulse chrome status`.
 - CLI: `devpulse tabs` lists the idle tabs; `devpulse tabs --suspend [--hours N]` suspends them.
-- **Leave OneTab:** in OneTab, use "Export / Import URLs" and copy the text. `devpulse onetab-import` (reads the clipboard, a file, or stdin) adds each OneTab group as a bookmark folder under Other bookmarks / "OneTab import <date>". Running it again skips links that are already there. After that you can remove OneTab, which can read and change all your data on all websites.
+
+**Saved tabs (replaces OneTab)** _(v1.8)_
+- Click the DevPulse Tabs icon to save tabs to a list and close them: this window, this tab, the selected tabs, a tab group, the tabs to the left or right, all except this one, or all windows. The same actions are in the context menu, and you can give them shortcuts in `chrome://extensions/shortcuts`. Option-Shift-2 opens the list.
+- Pinned tabs, incognito tabs, files and `chrome://` pages stay open. The same page can be in more than one group. A Chrome tab group keeps its name and color.
+- The list has search, group names, drag and drop, and "Open all". An opened or deleted tab goes to the trash for 30 days, with an undo.
+- The list stays on your Mac. DevPulse writes a backup once a day to `~/Library/Application Support/DevPulse/saved-tabs` and keeps 7 for each Chrome profile. Chrome deletes the list when you remove the extension: `devpulse onetab-import <backup file>` brings it back.
+- CLI: `devpulse tabs --saved` opens the list; `devpulse tabs --export FILE` writes a backup.
+- **Leave OneTab:** in OneTab, use "Export / Import URLs" and copy the text. `devpulse onetab-import` (reads the clipboard, a file, or stdin) adds the groups to the saved tabs. Running it again skips groups that are already there. Links of a tab suspender get their real address back. `--bookmarks` makes bookmark folders instead. After that you can remove OneTab, which can read and change all your data on all websites.
 
 **Auto-Update**
 - Checks GitHub releases on launch
@@ -266,6 +274,7 @@ devpulse pause 11193 && devpulse resume all      # SIGSTOP / SIGCONT a job tree
 devpulse budget --cpu 6 --mem 8G --wait          # admission check before heavy work
 devpulse doctor                                  # one list of what to act on
 devpulse disk                                    # free space and quick wins
+devpulse disk --clean --test-builds              # also empty .cache/test-builds in idle projects
 devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktrees
 devpulse churn                                   # folders with the most file changes, and their sizes
 devpulse writers                                 # programs that write most to the disk
@@ -428,6 +437,10 @@ DevPulse is a native Swift app that runs in your menu bar. It uses:
 
 **Footprint:** <30 MB RAM, <0.5% CPU.
 
+## Related
+
+[midturn](https://github.com/Gdewilde/midturn) finds the Claude Code and Codex sessions that stopped halfway, and resumes them. It is a free command line tool for macOS and Linux.
+
 ## Development
 
 ```bash
@@ -459,6 +472,7 @@ DevPulse/Sources/
   SessionProfiles.swift    — Session profile detection, switching, learning
   Preferences.swift        — App preferences and settings storage
   DiskWatch.swift          — Free disk space, quick wins, the disk prompt
+  TestBuilds.swift         — Old test builds in idle projects
   FileSizer.swift          — Clone- and snapshot-aware sizes (what a delete frees now)
   Quarantine.swift         — Move to ~/.devpulse-quarantine, undo, delete after 7 days
   AgentData.swift          — Agent temp files, old session logs, large tool databases

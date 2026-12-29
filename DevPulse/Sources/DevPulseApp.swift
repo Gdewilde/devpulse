@@ -523,8 +523,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                     } else {
                         let before = getChromeStats()?.totalMemoryMB ?? 0
                         let r = ChromeBridge.discard(idle)
-                        Thread.sleep(forTimeInterval: 3)
-                        let after = getChromeStats()?.totalMemoryMB ?? before
+                        let after = TabSuspend.settledChromeMB() ?? before
                         msg = "Suspended \(r.done) tabs. Chrome uses \(formatMB(max(0, before - after))) less. History stays; a click reloads a tab."
                         appendGuardrailLog("Suspended \(r.done) idle Chrome tabs from the popover (\(r.failed) refused)")
                     }
@@ -634,6 +633,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             }
 
         case .restartDockerVM:
+            guard UserPrompt.confirm(
+                title: "Restart Docker Desktop?",
+                message: "DevPulse asks Docker Desktop to quit. If it does not quit in 60 seconds, DevPulse stops its processes. Then it starts Docker Desktop again. Running containers stop.",
+                action: "Restart Docker Desktop"
+            ) else { return }
             restartDockerVM { [weak self] success, message in
                 if success { self?.refreshData() }
             }

@@ -654,7 +654,7 @@ struct OverheadSection: View {
                 OverheadRow(
                     icon: "shippingbox",
                     text: docker.summary,
-                    actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM" : nil,
+                    actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM…" : nil,
                     action: { onAction(.restartDockerVM) }
                 )
                 // OrbStack suggestion when Docker waste is chronic

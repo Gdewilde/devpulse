@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Saved tabs</title>
+<link rel="stylesheet" href="style.css">
+<body class="list">
+<header>
+  <h1>Saved tabs</h1>
+  <p id="stats" role="status"></p>
+  <input id="search" type="search" placeholder="Search titles, addresses and group names" aria-label="Search the saved tabs">
+  <nav>
+    <label><input id="keep" type="checkbox"> Keep in the list after opening</label>
+    <button id="show-trash" aria-pressed="false">Trash</button>
+    <button id="show-io">Import / export</button>
+  </nav>
+</header>
+<main id="groups"></main>
+<div id="more"></div>
+<dialog id="io">
+  <h2>Import / export</h2>
+  <p>One link on each line, as <code>address | title</code>. An empty line starts a new group. The text of OneTab's "Export URLs" works.</p>
+  <textarea id="io-text" rows="12" aria-label="Links"></textarea>
+  <p id="io-message" role="status"></p>
+  <div class="row">
+    <button id="io-import" class="main">Import this text</button>
+    <button id="io-export">Show all links as text</button>
+    <button id="io-file">Save a backup file</button>
+    <button id="io-close">Close</button>
+  </div>
+</dialog>
+<div id="toast" role="status" hidden><span></span><button>Undo</button></div>
+<script type="module" src="tabs.js"></script>
+</body>
+</html>
