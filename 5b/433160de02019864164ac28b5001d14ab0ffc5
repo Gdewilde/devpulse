@@ -1,0 +1,19 @@
+DevPulse/Tests/LegacyDefaultsTests.swift
+  s_88d38c70fb0339::t_55d7db91e39aa3 7,11-14,21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5b433160de02019864164ac28b5001d14ab0ffc5",
+  "prompts": {},
+  "sessions": {
+    "s_88d38c70fb0339": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "aae8e321-57fc-4d6b-9802-4d33c5260148",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "GJ <info@gertjandewilde.com>"
+    }
+  }
+}
