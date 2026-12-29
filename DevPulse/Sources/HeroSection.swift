@@ -84,7 +84,7 @@ enum MemoryMap {
         let browsers = ["chrome", "safari", "arc", "firefox", "comet", "dia", "brave", "edge", "webkit", "opera", "vivaldi"]
         let dev = ["cursor", "code", "xcode", "docker", "orbstack", "node", "ghostty", "iterm", "terminal", "warp", "zed",
                    "orca", "postgres", "java", "python", "bun", "deno", "tsserver", "ruby", "go", "rust", "simulator",
-                   "android", "jetbrains", "intellij", "webstorm", "colima", "redis", "mysql", "git"]
+                   "com.apple.virtualization", "android", "jetbrains", "intellij", "webstorm", "colima", "redis", "mysql", "git"]
         if n == "claude" || agents.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .agents }
         if models.contains(where: { n.hasPrefix($0) }) { return .models }
         if browsers.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .browsers }
@@ -212,6 +212,19 @@ struct HeroSection: View {
                 MemoryMapBar(shares: shares, totalMB: totalMB, swapMB: swapMB)
                     .frame(height: 16)
                 MapLegend(shares: shares, swapMB: swapMB)
+                if let docker = state.dockerStats, docker.isLarge {
+                    HStack(spacing: 5) {
+                        Image(systemName: "shippingbox")
+                            .font(.system(size: 9))
+                            .foregroundStyle(MapPalette.dev)
+                            .frame(width: 8)
+                            .accessibilityHidden(true)
+                        Text(docker.summary)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .help("Docker Desktop and its virtual machine, compressed memory included. The VM keeps memory that the containers no longer use.")
+                }
             }
 
             ForEach(alerts) { a in AlertRow(alert: a, onAction: onAction) }

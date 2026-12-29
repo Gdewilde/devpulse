@@ -653,11 +653,7 @@ struct OverheadSection: View {
             } else if let docker = state.dockerStats {
                 OverheadRow(
                     icon: "shippingbox",
-                    text: !docker.statsKnown
-                        ? "Docker VM, \(docker.vmFormatted) reserved"
-                        : docker.isIdle
-                        ? "Docker idle, \(docker.vmFormatted) reserved"
-                        : "\(docker.containerCount) containers using \(docker.containerFormatted)",
+                    text: docker.summary,
                     actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM" : nil,
                     action: { onAction(.restartDockerVM) }
                 )

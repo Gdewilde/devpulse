@@ -265,7 +265,9 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
 
         let memMB = rss / 1024
         if memMB > 10 && name != "ps" {
-            rawProcs.append(RawProc(rss: rss, pid: pid, ppid: ppid, name: name, args: args))
+            // RSS leaves out the compressed part of a VM, which can be most of it.
+            let kb = VirtualMachines.isVM(args: args) ? max(rss, processFootprintMB(pid) * 1024) : rss
+            rawProcs.append(RawProc(rss: kb, pid: pid, ppid: ppid, name: name, args: args))
         }
     }
 
@@ -287,7 +289,9 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
     var aggregates: [String: AppAggregate] = [:]
 
     for proc in rawProcs {
-        let family = resolveAppFamily(
+        let isDockerVM = VirtualMachines.isVM(args: proc.args) && VirtualMachines.isDocker(
+            args: proc.args, ownerArgs: VirtualMachines.responsiblePid(proc.pid).flatMap { pidArgs[$0] })
+        let family = isDockerVM ? "Docker" : resolveAppFamily(
             name: proc.name,
             args: proc.args,
             ppid: proc.ppid,
@@ -307,7 +311,8 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
             agg.appBundleName = bundleName
         }
         // Track subprocess types — for Claude CLI, use session context as the key
-        let subKey = claudeSessionLabel(name: proc.name, args: proc.args) ?? proc.name
+        let subKey = isDockerVM ? "virtual machine"
+            : claudeSessionLabel(name: proc.name, args: proc.args) ?? proc.name
         var sub = agg.subProcesses[subKey] ?? SubProcess()
         sub.count += 1
         sub.totalMB += mb
@@ -675,7 +680,7 @@ func getChromeStats() -> ChromeStats? {
 // MARK: - Docker Detection
 
 struct DockerStats {
-    let vmMemoryMB: Int          // Total memory reserved by Docker VM
+    let vmMemoryMB: Int          // Docker Desktop and its VM, compressed memory included
     let containerMemoryMB: Int   // Actual memory used by containers
     let containerCount: Int      // Number of running containers
     let isRunning: Bool          // Whether Docker Desktop is running
@@ -698,6 +703,16 @@ struct DockerStats {
         vmMemoryMB >= 1024 ? String(format: "%.1f GB", Double(vmMemoryMB) / 1024) : "\(vmMemoryMB) MB"
     }
 
+    /// "Docker 7.9 GB, 2 containers use 211 MB"
+    var summary: String {
+        guard statsKnown else { return "Docker \(vmFormatted)" }
+        if isIdle { return "Docker \(vmFormatted), no containers" }
+        return "Docker \(vmFormatted), \(containerCount) container\(containerCount == 1 ? " uses" : "s use") \(containerFormatted)"
+    }
+
+    /// Large enough for a row at the top of the popover.
+    var isLarge: Bool { vmMemoryMB >= 2048 }
+
     var containerFormatted: String {
         containerMemoryMB >= 1024 ? String(format: "%.1f GB", Double(containerMemoryMB) / 1024) : "\(containerMemoryMB) MB"
     }
@@ -709,7 +724,7 @@ func getDockerStats() -> DockerStats? {
     let psPipe = Pipe()
     let psProc = Process()
     psProc.executableURL = URL(fileURLWithPath: "/bin/ps")
-    psProc.arguments = ["-Ao", "rss=,args="]
+    psProc.arguments = ["-Ao", "pid=,rss=,args="]
     psProc.standardOutput = psPipe
     psProc.standardError = FileHandle.nullDevice
 
@@ -719,30 +734,14 @@ func getDockerStats() -> DockerStats? {
     psProc.waitUntilExit()
     guard let psOutput = String(data: psData, encoding: .utf8) else { return nil }
 
-    var vmMemoryKB = 0
-    var dockerRunning = false
-    let dockerProcessPatterns = [
-        "com.docker", "Docker Desktop", "docker-desktop",
-        "com.apple.virtualization", "vms/0/"
-    ]
-
-    for line in psOutput.components(separatedBy: "\n") {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
-        guard !trimmed.isEmpty else { continue }
-        let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-        guard parts.count == 2, let rss = Int(parts[0]) else { continue }
-        let args = String(parts[1])
-
-        for pattern in dockerProcessPatterns {
-            if args.contains(pattern) {
-                vmMemoryKB += rss
-                dockerRunning = true
-                break
-            }
-        }
+    var rows: [(pid: Int32, rssKB: Int, args: String)] = []
+    for line in psOutput.split(separator: "\n") {
+        let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        guard parts.count == 3, let pid = Int32(parts[0]), let rss = Int(parts[1]) else { continue }
+        rows.append((pid, rss, String(parts[2])))
     }
-
-    guard dockerRunning else { return nil }
+    guard let vmMB = VirtualMachines.dockerMemoryMB(
+        rows: rows, owner: VirtualMachines.responsiblePid, footprintMB: processFootprintMB) else { return nil }
 
     // Step 2: Query docker stats for actual container memory usage
     var containerMemoryMB = 0
@@ -787,7 +786,6 @@ func getDockerStats() -> DockerStats? {
         // docker CLI not available or not running — we still know the VM is up
     }
 
-    let vmMB = vmMemoryKB / 1024
     return DockerStats(
         vmMemoryMB: vmMB,
         containerMemoryMB: containerMemoryMB,

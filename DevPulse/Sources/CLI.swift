@@ -173,6 +173,14 @@ enum CLI {
         return 0
     }
 
+    /// Text cut and padded to a column. Not `String(format: "%s")`: that needs
+    /// a C string and crashes with a Swift String.
+    static func column(_ text: String, _ width: Int, right: Bool = false) -> String {
+        let t = String(text.prefix(width))
+        let pad = String(repeating: " ", count: width - t.count)
+        return right ? pad + t : t + pad
+    }
+
     static func runProcesses(flags: [String], json: Bool) -> Int32 {
         let limit = parseIntFlag(flags, name: "-n") ?? 8
         let procs = getTopProcesses(limit: limit)
@@ -191,11 +199,8 @@ enum CLI {
         }
 
         for p in procs {
-            let line = String(format: "%-25s %8s  (%d procs)",
-                              String(p.displayName.prefix(25)),
-                              formatMB(p.memoryMB),
-                              p.childCount)
-            print(line)
+            print(column(p.displayName, 25) + " " + column(formatMB(p.memoryMB), 8, right: true)
+                  + "  (\(p.childCount) procs)")
             if let bd = p.breakdownSummary {
                 print("    \(bd)")
             }
@@ -228,11 +233,8 @@ enum CLI {
         }
 
         for z in zombies {
-            print(String(format: "%-20s %-12s %5d procs  %s",
-                         String(z.project.prefix(20)),
-                         z.kind.rawValue,
-                         z.count,
-                         formatMB(z.totalMB)))
+            print(column(z.project, 20) + " " + column(z.kind.rawValue, 12) + " "
+                  + column("\(z.count)", 5, right: true) + " procs  " + formatMB(z.totalMB))
         }
         let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
         let totalCount = zombies.reduce(0) { $0 + $1.count }
