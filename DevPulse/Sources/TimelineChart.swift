@@ -5,7 +5,8 @@ import AppKit
 // MARK: - 24 h timeline chart
 //
 // Memory used and swap (one chart, one GB axis), free disk space (its own
-// chart: a second y-axis would mislead), and a mark for each thing DevPulse
+// chart: a second y-axis would mislead), GPU load (its own chart, large
+// version only; the small one shows it on hover), and a mark for each thing DevPulse
 // asked or did, from guardrail-log.txt. Hover shows the values and the
 // events at that time. The popover has a small version; "Memory Timeline"
 // opens a large one with the event list.
@@ -96,6 +97,7 @@ struct TimelineChartData: Equatable {
         let usedGB: Double
         let swapGB: Double
         let diskFreeGB: Double?
+        var gpuLoad: Double? = nil
         var id: Date { at }
     }
 
@@ -106,7 +108,8 @@ struct TimelineChartData: Equatable {
     var totalRAMGB: Double
 
     /// One point per `bucket` seconds: the peak of used and swap, and the
-    /// low point of free disk, so that short peaks stay visible.
+    /// low point of free disk, so that short peaks stay visible. GPU load is
+    /// the average: a short peak must not look like a constant load.
     static func build(points raw: [TimelinePoint], marks: [TimelineMark], hours: Int = 24,
                       bucket: TimeInterval = 300, now: Date = Date(), totalRAMGB: Double) -> TimelineChartData {
         let start = now.addingTimeInterval(-Double(hours) * 3600)
@@ -116,10 +119,12 @@ struct TimelineChartData: Equatable {
         let points = groups.keys.sorted().map { k -> Point in
             let g = groups[k]!
             let disks = g.compactMap(\.diskFreeMB)
+            let loads = g.compactMap(\.gpuLoadPercent)
             return Point(at: Date(timeIntervalSince1970: k * bucket),
                          usedGB: Double(g.map(\.usedMB).max() ?? 0) / 1024,
                          swapGB: Double(g.map(\.swapMB).max() ?? 0) / 1024,
-                         diskFreeGB: disks.min().map { Double($0) / 1024 })
+                         diskFreeGB: disks.min().map { Double($0) / 1024 },
+                         gpuLoad: loads.isEmpty ? nil : Double(loads.reduce(0, +)) / Double(loads.count))
         }
         return TimelineChartData(points: points, marks: marks.filter { $0.at >= start }, start: start, end: now,
                                  totalRAMGB: totalRAMGB)
@@ -157,6 +162,7 @@ enum TimelineColors {
     static let used = dynamic(light: "#257de0", dark: "#338ced")
     static let swap = dynamic(light: "#f47230", dark: "#e76624")
     static let disk = dynamic(light: "#257de0", dark: "#338ced")
+    static let gpu = dynamic(light: "#257de0", dark: "#338ced")
     static let mark = Color.secondary
 }
 
@@ -188,6 +194,9 @@ struct TimelineChartView: View {
 
     private var hasDisk: Bool { data.points.contains { $0.diskFreeGB != nil } }
 
+    /// The popover has no room for a third chart.
+    private var showsGPU: Bool { !compact && data.points.contains { $0.gpuLoad != nil } }
+
     private var memoryHeight: CGFloat { compact ? 70 : 200 }
     private var diskHeight: CGFloat { compact ? 34 : 110 }
 
@@ -195,6 +204,17 @@ struct TimelineChartView: View {
         VStack(alignment: .leading, spacing: compact ? 2 : 6) {
             header
             memoryChart
+            if showsGPU {
+                HStack {
+                    Text("GPU load, 5-minute average").font(.system(size: 10)).foregroundStyle(.secondary)
+                    Spacer()
+                    if let last = data.points.last(where: { $0.gpuLoad != nil })?.gpuLoad {
+                        Text("\(Int(last.rounded()))% last").font(.system(size: 10)).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.top, 6)
+                gpuChart
+            }
             if hasDisk {
                 HStack {
                     Text("Disk free").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -212,7 +232,7 @@ struct TimelineChartView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            Text(compact ? "Last \(hoursLabel)" : "Memory, swap and free disk: last \(hoursLabel)")
+            Text(compact ? "Last \(hoursLabel)" : "Memory, swap, GPU and free disk: last \(hoursLabel)")
                 .font(.system(size: compact ? 11 : 13, weight: .semibold))
             Spacer()
             legendItem("Used", TimelineColors.used)
@@ -298,12 +318,44 @@ struct TimelineChartView: View {
         .chartXAxis {
             AxisMarks(values: ticks) { _ in
                 AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.secondary.opacity(0.15))
-                if !hasDisk { AxisValueLabel(format: .dateTime.hour()).font(.system(size: 9)) }
+                if !hasDisk && !showsGPU { AxisValueLabel(format: .dateTime.hour()).font(.system(size: 9)) }
             }
         }
         .chartXSelection(value: $selected)
         .frame(height: memoryHeight)
         .accessibilityLabel("Memory used and swap in gigabytes over the last 24 hours")
+    }
+
+    private var gpuChart: some View {
+        Chart {
+            ForEach(data.points.filter { $0.gpuLoad != nil }) { p in
+                LineMark(x: .value("Time", p.at), y: .value("Load", p.gpuLoad!))
+                    .foregroundStyle(TimelineColors.gpu)
+                    .lineStyle(StrokeStyle(lineWidth: 2))
+            }
+            if let s = selected {
+                RuleMark(x: .value("Time", s))
+                    .foregroundStyle(Color.primary.opacity(0.5))
+                    .lineStyle(StrokeStyle(lineWidth: 1))
+            }
+        }
+        .chartXScale(domain: data.start...data.end)
+        .chartYScale(domain: 0...100)
+        .chartYAxis {
+            AxisMarks(position: .leading, values: [0, 50, 100]) { v in
+                AxisGridLine().foregroundStyle(Color.secondary.opacity(0.15))
+                AxisValueLabel { if let g = v.as(Double.self) { Text("\(Int(g))%").font(.system(size: 9)) } }
+            }
+        }
+        .chartXAxis {
+            AxisMarks(values: ticks) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5)).foregroundStyle(Color.secondary.opacity(0.15))
+                if !hasDisk { AxisValueLabel(format: .dateTime.hour()).font(.system(size: 9)) }
+            }
+        }
+        .chartXSelection(value: $selected)
+        .frame(height: 80)
+        .accessibilityLabel("GPU load in percent over the last 24 hours")
     }
 
     private var diskChart: some View {
@@ -346,6 +398,7 @@ struct TimelineChartView: View {
         return VStack(alignment: .leading, spacing: 2) {
             if let p {
                 Text("\(tf.string(from: p.at))  used \(String(format: "%.1f", p.usedGB)) GB · swap \(String(format: "%.1f", p.swapGB)) GB"
+                     + (p.gpuLoad.map { " · GPU \(Int($0.rounded()))%" } ?? "")
                      + (p.diskFreeGB.map { " · disk free \(String(format: "%.0f", $0)) GB" } ?? ""))
                     .font(.system(size: 10, design: .monospaced))
             }

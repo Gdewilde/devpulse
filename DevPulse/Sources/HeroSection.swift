@@ -481,7 +481,10 @@ struct VitalsGrid: View {
                              color: state.diskLevel == .critical ? .red : state.diskLevel == .low ? .orange : nil))
         }
         if let gpu = state.gpuMemory {
-            out.append(Vital(label: "GPU in use", value: gpu.allocatedFormatted))
+            if let load = gpu.loadPercent {
+                out.append(Vital(label: "GPU load", value: "\(load)%"))
+            }
+            out.append(Vital(label: "GPU memory", value: gpu.allocatedFormatted))
         }
         if let b = state.battery {
             if !b.onAC {

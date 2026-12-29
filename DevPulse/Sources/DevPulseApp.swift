@@ -42,6 +42,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let memoryGuardrail = MemoryGuardrail(prefs: Preferences.shared)
     private let diskWatch = DiskWatch()
     private let timelineStore = TimelineStore()
+    /// GPU load samples since the last timeline snapshot; the snapshot stores their average.
+    private var gpuLoadSamples: [Int] = []
     private let swapTracker = SwapTracker()
     private let ollamaMonitor = OllamaMonitor()
     private var activePull: OllamaPullManager?
@@ -288,9 +290,10 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             let stats = self.appState.stats
 
             do {
-                if gpu?.allocatedMB != self.appState.gpuMemory?.allocatedMB {
+                if gpu != self.appState.gpuMemory {
                     self.appState.gpuMemory = gpu
                 }
+                if finished.contains("gpu"), let load = gpu?.loadPercent { self.gpuLoadSamples.append(load) }
                 self.appState.ollamaStatus = ollama
                 self.appState.aiMemoryBudget = AIMemoryBudget.calculate(
                     stats: stats, gpu: gpu, ollama: ollama
@@ -325,7 +328,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
                     // Timeline: record snapshot and detect events
                     self.timelineStore.recordSnapshot(stats: stats, topProcess: procs.first,
-                                                      diskFreeMB: currentDiskStatus()?.freeMB)
+                                                      diskFreeMB: currentDiskStatus()?.freeMB,
+                                                      gpuLoadPercent: TimelineStore.average(self.gpuLoadSamples))
+                    self.gpuLoadSamples.removeAll()
                     self.refreshTimelineChart()
                     self.timelineStore.detectEvents(stats: stats, dockerRunning: docker?.isRunning ?? false)
                 }
@@ -1157,6 +1162,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
         if let gpu = appState.gpuMemory {
             subheading("GPU / Unified Memory (for Local AI)")
+            if let load = gpu.loadPercent { mono("GPU load:            \(load)%") }
             mono("GPU allocated:       \(gpu.allocatedFormatted)")
             mono("Recommended max:     \(String(format: "%.1f GB", gpu.recommendedMaxGB))")
             mono("Available for AI:    \(gpu.availableForAIFormatted)")

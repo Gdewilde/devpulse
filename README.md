@@ -17,6 +17,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM â€
 
 **GPU / VRAM Monitoring**
 - Real-time GPU memory tracking via Metal + IOKit (system-wide)
+- GPU load in percent (system-wide), with a 24 h history in the timeline
 - Shows GPU allocated and available headroom for local AI models
 - Unified memory awareness for Apple Silicon
 
@@ -268,7 +269,7 @@ devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktre
 devpulse churn                                   # folders with the most file changes, and their sizes
 devpulse offenders                               # processes that keep causing trouble
 devpulse rules                                   # actions DevPulse does without asking
-devpulse timeline --png chart.png                # 24 h chart of memory, swap and disk
+devpulse timeline --png chart.png                # 24 h chart of memory, swap, GPU load and disk
 ```
 
 `status` and `watch` include battery â€” percent, AC state, time-to-empty,

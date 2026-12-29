@@ -88,6 +88,13 @@ enum CLI {
 
     // MARK: - Commands
 
+    /// The "gpu" object of `status --json` and `watch`.
+    static func gpuJSON(_ gpu: GPUMemoryInfo) -> [String: Any] {
+        var out: [String: Any] = ["allocatedMB": gpu.allocatedMB, "ceilingMB": gpu.recommendedMaxMB]
+        if let load = gpu.loadPercent { out["loadPercent"] = load }
+        return out
+    }
+
     static func runStatus(json: Bool) -> Int32 {
         let stats = MemoryStats.current()
         let gpu = getGPUMemoryInfo()
@@ -118,10 +125,7 @@ enum CLI {
                 ],
             ]
             if let gpu {
-                out["gpu"] = [
-                    "allocatedMB": gpu.allocatedMB,
-                    "ceilingMB": gpu.recommendedMaxMB,
-                ]
+                out["gpu"] = gpuJSON(gpu)
             }
             if let b = battery {
                 var bd: [String: Any] = [
@@ -141,7 +145,8 @@ enum CLI {
                      stats.usedGB, stats.totalGB, stats.usedPercent, stats.status.rawValue))
         print(String(format: "swap    %.1f GB", stats.swapUsedGB))
         if let gpu {
-            print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB))
+            print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB)
+                  + (gpu.loadPercent.map { "  load \($0)%" } ?? ""))
         }
         if let b = battery {
             let charge = b.onAC ? (b.isCharging ? "charging" : "AC") : "battery"
@@ -527,7 +532,7 @@ enum CLI {
                     "usedPercent": stats.usedPercent,
                     "status": stats.status.rawValue,
                 ],
-                "gpu": gpu.map { ["allocatedMB": $0.allocatedMB, "ceilingMB": $0.recommendedMaxMB] } as Any,
+                "gpu": gpu.map(gpuJSON) as Any,
                 "battery": batteryDict as Any,
                 "zombies": [
                     "count": zombies.reduce(0) { $0 + $1.count },
