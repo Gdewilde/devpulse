@@ -500,6 +500,9 @@ struct VitalsGrid: View {
             out.append(Vital(label: "Disk free", value: formatMB(disk),
                              color: state.diskLevel == .critical ? .red : state.diskLevel == .low ? .orange : nil))
         }
+        if let load = state.cpuLoadPercent {
+            out.append(Vital(label: "CPU load", value: "\(load)%", color: load >= 90 ? .orange : nil))
+        }
         if let gpu = state.gpuMemory {
             if let load = gpu.loadPercent {
                 out.append(Vital(label: "GPU load", value: "\(load)%"))
@@ -673,16 +676,28 @@ struct AICapacityCard: View {
         return "Ollama: \(n) model\(n == 1 ? "" : "s") loaded, \(o.totalVRAMFormatted)"
     }
 
+    /// From the memory that is free now. `checkModels()` is not right for this
+    /// line: it plans with the peak use of the past days.
     private var fitText: String? {
-        let fits = state.modelResults.filter {
-            if case .runsGreat = $0.feasibility { return true }
-            if case .runsOk = $0.feasibility { return true }
-            return false
+        guard let gpu = state.gpuMemory, gpu.recommendedMaxMB > 0, !aiModelDatabase.isEmpty else { return nil }
+        let reserve = AgentRoom.reserveMB(totalMB: Int(state.stats.totalGB * 1024), swapMB: Int(state.stats.swapUsedMB))
+        guard let best = ModelFit.largest(in: aiModelDatabase, availableMB: availableMB(gpu),
+                                          freeRAMMB: Int(state.stats.freeGB * 1024), reserveMB: reserve) else {
+            return "No model in the list fits now"
         }
-        guard let best = fits.max(by: { $0.bestQuant.ramRequiredMB < $1.bestQuant.ramRequiredMB }) else {
-            return state.modelResults.isEmpty ? nil : "No model in the list fits now"
-        }
-        return "Largest model that fits now: \(best.model.name) (\(formatMB(best.bestQuant.ramRequiredMB)))"
+        return "Largest model that fits now: \(best.model.name) (\(formatMB(best.quant.ramRequiredMB)))"
+    }
+}
+
+enum ModelFit {
+    /// The largest model that fits in `availableMB` and leaves `reserveMB` of
+    /// RAM free, so that macOS does not swap more.
+    static func largest(in models: [AIModel], availableMB: Int, freeRAMMB: Int, reserveMB: Int)
+        -> (model: AIModel, quant: AIQuantization)? {
+        let limit = min(availableMB, freeRAMMB - reserveMB)
+        return models.flatMap { m in m.quantizations.map { (model: m, quant: $0) } }
+            .filter { $0.quant.ramRequiredMB <= limit }
+            .max { $0.quant.ramRequiredMB < $1.quant.ramRequiredMB }
     }
 }
 

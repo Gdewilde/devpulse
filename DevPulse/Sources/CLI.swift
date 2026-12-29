@@ -97,6 +97,10 @@ enum CLI {
 
     static func runStatus(json: Bool) -> Int32 {
         let stats = MemoryStats.current()
+        let cpu = CPULoad()
+        _ = cpu.next()
+        Thread.sleep(forTimeInterval: 0.5)
+        let cpuPercent = cpu.next()
         let gpu = getGPUMemoryInfo()
         let battery = getBatteryStats()
         let zombies = getZombieProcesses()
@@ -124,6 +128,7 @@ enum CLI {
                     "projects": inactive.map(\.project),
                 ],
             ]
+            if let cpuPercent { out["cpu"] = ["loadPercent": cpuPercent] }
             if let gpu {
                 out["gpu"] = gpuJSON(gpu)
             }
@@ -144,6 +149,7 @@ enum CLI {
         print(String(format: "memory  %.1f / %.1f GB  (%.0f%%)  [%@]",
                      stats.usedGB, stats.totalGB, stats.usedPercent, stats.status.rawValue))
         print(String(format: "swap    %.1f GB", stats.swapUsedGB))
+        if let cpuPercent { print("cpu     load \(cpuPercent)%") }
         if let gpu {
             print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB)
                   + (gpu.loadPercent.map { "  load \($0)%" } ?? ""))

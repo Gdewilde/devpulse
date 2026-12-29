@@ -44,6 +44,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let timelineStore = TimelineStore()
     /// GPU load samples since the last timeline snapshot; the snapshot stores their average.
     private var gpuLoadSamples: [Int] = []
+    private let cpuLoad = CPULoad()
     private let swapTracker = SwapTracker()
     private let ollamaMonitor = OllamaMonitor()
     private var activePull: OllamaPullManager?
@@ -293,6 +294,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 if gpu != self.appState.gpuMemory {
                     self.appState.gpuMemory = gpu
                 }
+                if let load = self.cpuLoad.next() { self.appState.cpuLoadPercent = load }
                 if finished.contains("gpu"), let load = gpu?.loadPercent { self.gpuLoadSamples.append(load) }
                 self.appState.ollamaStatus = ollama
                 self.appState.aiMemoryBudget = AIMemoryBudget.calculate(

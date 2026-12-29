@@ -11,6 +11,8 @@ class AppState: ObservableObject {
     @Published var chromeStats: ChromeStats? = nil
     @Published var inactiveServers: [InactiveServerGroup] = []
     @Published var verdict: RAMVerdict? = nil
+    /// CPU load since the refresh before, 0 to 100.
+    @Published var cpuLoadPercent: Int? = nil
     @Published var modelResults: [ModelCheckResult] = []
     @Published var swapTrend: SwapTrend = .stable
 
