@@ -4,15 +4,21 @@ import XCTest
 final class LegacyDefaultsTests: XCTestCase {
     private var suiteName = ""
     private var defaults: UserDefaults!
+    private var registered: [String: Any] = [:]
 
     override func setUp() {
         super.setUp()
+        // `register(defaults:)` applies to every UserDefaults object in the process.
+        // Without this, a test that loads Preferences first changes these results.
+        registered = UserDefaults.standard.volatileDomain(forName: UserDefaults.registrationDomain)
+        UserDefaults.standard.setVolatileDomain([:], forName: UserDefaults.registrationDomain)
         suiteName = "devpulse.tests.legacy.\(UUID().uuidString)"
         defaults = UserDefaults(suiteName: suiteName)
     }
 
     override func tearDown() {
         defaults.removePersistentDomain(forName: suiteName)
+        UserDefaults.standard.setVolatileDomain(registered, forName: UserDefaults.registrationDomain)
         super.tearDown()
     }
 
