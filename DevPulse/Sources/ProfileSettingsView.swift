@@ -178,6 +178,8 @@ struct OptimizerSettingsTab: View {
                             .padding(.leading, 40)
                         Toggle("Pause instead of kill for everything else", isOn: $prefs.guardrailPauseInsteadOfKill)
                             .padding(.leading, 40)
+                        Toggle("Resume paused jobs when memory is normal again", isOn: $prefs.guardrailAutoResume)
+                            .padding(.leading, 40)
                         Text("Pause sends SIGSTOP: the process stops using CPU at once and keeps its work; resume it from the popover or with `devpulse resume all`. Its memory stays allocated but is the first the kernel compresses or swaps out. If pressure is still critical after the 60 s cooldown, the guardrail moves on to the next offender.")
                             .font(.system(size: 11))
                             .foregroundStyle(.tertiary)

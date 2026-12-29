@@ -95,6 +95,11 @@ class Preferences: ObservableObject {
         didSet { defaults.set(guardrailPauseAgentJobs, forKey: "guardrailPauseAgentJobs") }
     }
 
+    /// Resume what the guardrail paused when memory pressure is normal again.
+    @Published var guardrailAutoResume: Bool {
+        didSet { defaults.set(guardrailAutoResume, forKey: "guardrailAutoResume") }
+    }
+
     /// Pause (SIGSTOP) the largest offender instead of killing it, for every
     /// process group, not only agent jobs. Off by default.
     @Published var guardrailPauseInsteadOfKill: Bool {
@@ -140,6 +145,7 @@ class Preferences: ObservableObject {
             "procCeilingGB": 0.0,
             "guardrailAutoKill": false,
             "guardrailPauseAgentJobs": true,
+            "guardrailAutoResume": true,
             "guardrailPauseInsteadOfKill": false,
             "guardrailProtectedApps": [String](),
             "learnSnapshotIntervalMin": 5,
@@ -161,6 +167,7 @@ class Preferences: ObservableObject {
         self.memoryGuardrailEnabled = d.bool(forKey: "memoryGuardrailEnabled")
         self.procCeilingGB = d.double(forKey: "procCeilingGB")
         self.guardrailAutoKill = d.bool(forKey: "guardrailAutoKill")
+        self.guardrailAutoResume = d.bool(forKey: "guardrailAutoResume")
         self.guardrailPauseAgentJobs = d.bool(forKey: "guardrailPauseAgentJobs")
         self.guardrailPauseInsteadOfKill = d.bool(forKey: "guardrailPauseInsteadOfKill")
         self.guardrailProtectedApps = d.stringArray(forKey: "guardrailProtectedApps") ?? []
