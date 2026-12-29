@@ -115,7 +115,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 **Agent Jobs** _(v1.8)_
 - Attributes heavy processes to the coding-agent session that started them (Claude Code, Codex, Gemini CLI, aider, goose, opencode…) by walking the parent-pid tree: `claude → zsh → node → python`
 - Jobs that were `nohup`'d or disowned and reparented to launchd are matched to a live session by working folder, and marked as such; when no session folder matches, they are listed as **detached, parent unknown** rather than blamed on anyone
-- Popover section "Agent jobs": per session (`claude · scene-pipeline`), each heavy child (CPU ≥ 50% or RSS ≥ 1 GB) with name, CPU%, RSS and elapsed time
+- Popover section "Agent jobs": per session (`claude · scene-pipeline`), each heavy child (CPU ≥ 50% or memory ≥ 1 GB) with name, CPU%, memory (as in Activity Monitor) and elapsed time
 - `devpulse jobs [--json]` for the same from the terminal or another agent
 
 **Pause / Resume** _(v1.8)_

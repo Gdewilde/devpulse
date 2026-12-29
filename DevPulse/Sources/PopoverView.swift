@@ -209,7 +209,7 @@ struct HeaderSection: View {
            let job = state.agentJobs.allJobs.filter({ $0.rssMB >= 1024 && !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
             return "Would pause agent job: \(job.label) · \(job.rssFormatted)"
         }
-        if prefs.guardrailAutoKill, let top = state.processes.first {
+        if prefs.guardrailAutoKill, let top = state.processes.first(where: { MemoryMap.kind(of: $0.name) != .system }) {
             return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
         }
         return "Tap to let DevPulse offer help at critical pressure"

@@ -79,12 +79,15 @@ enum MemoryMap {
     /// The kind of work a process group belongs to, from its display name.
     static func kind(of name: String) -> MemoryShare.Kind {
         let n = name.lowercased()
+        let system = ["windowserver", "kernel_task", "mds", "mdworker", "fseventsd", "wifiagent", "finder", "launchd",
+                      "notificationcenter", "controlcenter", "replayd", "coreaudiod", "spotlight"]
         let agents = ["claude cli", "claude code", "codex", "gemini", "aider", "opencode", "cursor-agent", "amp", "goose", "copilot"]
         let models = ["ollama", "lm studio", "lmstudio", "llama", "mlx", "jan", "msty"]
         let browsers = ["chrome", "safari", "arc", "firefox", "comet", "dia", "brave", "edge", "webkit", "opera", "vivaldi"]
         let dev = ["cursor", "code", "xcode", "docker", "orbstack", "node", "ghostty", "iterm", "terminal", "warp", "zed",
                    "orca", "postgres", "java", "python", "bun", "deno", "tsserver", "ruby", "go", "rust", "simulator",
                    "com.apple.virtualization", "android", "jetbrains", "intellij", "webstorm", "colima", "redis", "mysql", "git"]
+        if system.contains(where: { n.hasPrefix($0) }) { return .system }
         if n == "claude" || agents.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .agents }
         if models.contains(where: { n.hasPrefix($0) }) { return .models }
         if browsers.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .browsers }
@@ -95,9 +98,9 @@ enum MemoryMap {
     /// Shares of used RAM by kind. The top process groups are sorted by kind;
     /// heavy agent jobs move from "Dev tools" to "Agents"; loaded models count
     /// as "AI models"; the rest of used RAM is "System and other".
-    static func shares(processes: [ProcessInfo_Memory], agentJobsMB: Int, ollamaMB: Int, usedMB: Int) -> [MemoryShare] {
+    static func shares(processes: [ProcessInfo_Memory], agentJobsMB: Int, ollamaMB: Int, usedMB: Int, wiredMB: Int = 0) -> [MemoryShare] {
         var by: [MemoryShare.Kind: Int] = [:]
-        for p in processes { by[kind(of: p.name), default: 0] += p.memoryMB }
+        for p in processes where kind(of: p.name) != .system { by[kind(of: p.name), default: 0] += p.memoryMB }
         if agentJobsMB > 0 {
             let moved = min(agentJobsMB, by[.dev] ?? 0)
             by[.dev, default: 0] -= moved
@@ -105,9 +108,12 @@ enum MemoryMap {
         }
         by[.models] = max(by[.models] ?? 0, ollamaMB)
         var known = by.values.reduce(0, +)
-        if known > usedMB, known > 0 {
-            // Process footprints can add up to more than "used": scale them down.
-            let f = Double(usedMB) / Double(known)
+        // A footprint counts compressed memory at its full size, so footprints
+        // can add up to more than "used": scale them down. Wired memory is
+        // never part of an app, so it always stays in "System".
+        let room = max(0, usedMB - wiredMB)
+        if known > room, known > 0 {
+            let f = Double(room) / Double(known)
             for k in by.keys { by[k] = Int(Double(by[k]!) * f) }
             known = by.values.reduce(0, +)
         }
@@ -171,7 +177,8 @@ struct HeroSection: View {
     private var shares: [MemoryShare] {
         let jobsMB = state.agentJobs.allJobs.filter { !$0.isStopped }.reduce(0) { $0 + $1.rssMB }
         let ollamaMB = state.ollamaStatus?.isRunning == true ? (state.ollamaStatus?.totalVRAMMB ?? 0) : 0
-        return MemoryMap.shares(processes: state.processes, agentJobsMB: jobsMB, ollamaMB: ollamaMB, usedMB: usedMB)
+        return MemoryMap.shares(processes: state.processes, agentJobsMB: jobsMB, ollamaMB: ollamaMB, usedMB: usedMB,
+                                wiredMB: Int(state.stats.wiredBytes / 1_048_576))
     }
 
     var body: some View {

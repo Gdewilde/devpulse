@@ -243,6 +243,8 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
     var pidParents: [Int32: Int32] = [:]
     var pidArgs: [Int32: String] = [:]
 
+    let systemFootprints = SystemFootprints.shared.current()
+
     for line in output.components(separatedBy: "\n") {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { continue }
@@ -263,10 +265,11 @@ func getTopProcesses(limit: Int = 8) -> [ProcessInfo_Memory] {
         pidParents[pid] = ppid
         pidArgs[pid] = args
 
-        let memMB = rss / 1024
-        if memMB > 10 && name != "ps" {
-            // RSS leaves out the compressed part of a VM, which can be most of it.
-            let kb = VirtualMachines.isVM(args: args) ? max(rss, processFootprintMB(pid) * 1024) : rss
+        // Measure before the filter: a process in swap has almost no RSS.
+        let kb = processFootprintKB(pid)
+            ?? SystemFootprints.mb(pid: pid, name: name, in: systemFootprints).map { $0 * 1024 }
+            ?? rss
+        if kb / 1024 > 10 && name != "ps" {
             rawProcs.append(RawProc(rss: kb, pid: pid, ppid: ppid, name: name, args: args))
         }
     }
@@ -392,7 +395,7 @@ func getInactiveDevServers() -> [InactiveServerGroup] {
         let parts = trimmed.split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
         guard parts.count == 4,
               let pid = Int32(parts[0]),
-              let rss = Int(parts[2]) else { continue }
+              let psRSS = Int(parts[2]) else { continue }
 
         let args = String(parts[3])
         let execPath = args.components(separatedBy: " ").first ?? args
@@ -405,7 +408,7 @@ func getInactiveDevServers() -> [InactiveServerGroup] {
         guard let projRange = args.range(of: #"/Users/[^/]+/[Aa]pps/([^/]+)"#, options: .regularExpression) else { continue }
         let project = String(args[projRange]).components(separatedBy: "/").last ?? "unknown"
 
-        let mb = rss / 1024
+        let mb = processMemoryKB(pid, rssKB: psRSS) / 1024
         guard mb >= 10 else { continue }
 
         servers.append(ServerProc(pid: pid, name: baseName, memoryMB: mb, project: project))
@@ -612,7 +615,7 @@ func getChromeStats() -> ChromeStats? {
     let psPipe = Pipe()
     let psProc = Process()
     psProc.executableURL = URL(fileURLWithPath: "/bin/ps")
-    psProc.arguments = ["-Ao", "rss=,args="]
+    psProc.arguments = ["-Ao", "pid=,rss=,args="]
     psProc.standardOutput = psPipe
     psProc.standardError = FileHandle.nullDevice
 
@@ -633,15 +636,16 @@ func getChromeStats() -> ChromeStats? {
     for line in psOutput.components(separatedBy: "\n") {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { continue }
-        let parts = trimmed.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: true)
-        guard parts.count == 2, let rss = Int(parts[0]) else { continue }
-        let args = String(parts[1])
+        let parts = trimmed.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
+        guard parts.count == 3, let pid = Int32(parts[0]), let psRSS = Int(parts[1]) else { continue }
+        let args = String(parts[2])
 
         guard args.contains("Google Chrome") || args.contains("chrome") else { continue }
         // Skip non-Chrome things like chromedriver
         guard args.contains("Google Chrome") || args.contains("/Chrome") else { continue }
 
         foundChrome = true
+        let rss = processMemoryKB(pid, rssKB: psRSS)
         totalKB += rss
 
         if args.contains("--type=renderer") {
@@ -738,7 +742,7 @@ func getDockerStats() -> DockerStats? {
     for line in psOutput.split(separator: "\n") {
         let parts = line.split(separator: " ", maxSplits: 2, omittingEmptySubsequences: true)
         guard parts.count == 3, let pid = Int32(parts[0]), let rss = Int(parts[1]) else { continue }
-        rows.append((pid, rss, String(parts[2])))
+        rows.append((pid, processMemoryKB(pid, rssKB: rss), String(parts[2])))
     }
     guard let vmMB = VirtualMachines.dockerMemoryMB(
         rows: rows, owner: VirtualMachines.responsiblePid, footprintMB: processFootprintMB) else { return nil }
@@ -1141,7 +1145,7 @@ func getZombieProcesses() -> [ZombieGroup] {
         guard parts.count == 5,
               let pid = Int32(parts[0]),
               let ppid = Int32(parts[1]),
-              let rss = Int(parts[3]) else { continue }
+              let psRSS = Int(parts[3]) else { continue }
 
         let tty = String(parts[2])
         let args = String(parts[4])
@@ -1151,6 +1155,7 @@ func getZombieProcesses() -> [ZombieGroup] {
         let baseName = name.components(separatedBy: "[").first?
             .trimmingCharacters(in: .whitespaces) ?? name
 
+        let rss = processMemoryKB(pid, rssKB: psRSS)
         let mb = rss / 1024
         guard mb >= 5 else { continue }
 

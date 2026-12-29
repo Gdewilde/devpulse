@@ -10,6 +10,8 @@ struct MemoryStats {
     let inactivePages: UInt64
     let wiredPages: UInt64
     let compressedPages: UInt64
+    /// Memory of apps: anonymous pages that macOS cannot simply drop.
+    let appPages: UInt64
     let pageSize: UInt64
     let swapUsedMB: Double
     let swapTotalMB: Double
@@ -21,9 +23,15 @@ struct MemoryStats {
     var wiredBytes: UInt64 { wiredPages * pageSize }
     var compressedBytes: UInt64 { compressedPages * pageSize }
 
-    var usedBytes: UInt64 { activeBytes + wiredBytes + compressedBytes }
+    var appBytes: UInt64 { appPages * pageSize }
+
+    /// "Memory Used" of Activity Monitor: app memory, wired and compressed.
+    /// Not the active pages: those include cached files, and leave out app
+    /// memory that was not touched for a while.
+    var usedBytes: UInt64 { min(totalRAM, appBytes + wiredBytes + compressedBytes) }
     var usedGB: Double { Double(usedBytes) / 1_073_741_824 }
-    var freeGB: Double { Double(freeBytes + inactiveBytes) / 1_073_741_824 }
+    /// Free RAM plus cached files, which macOS drops when an app needs room.
+    var freeGB: Double { Double(totalRAM - usedBytes) / 1_073_741_824 }
     var compressedGB: Double { Double(compressedBytes) / 1_073_741_824 }
     var swapUsedGB: Double { swapUsedMB / 1024 }
 
@@ -60,7 +68,7 @@ struct MemoryStats {
         guard result == KERN_SUCCESS else {
             return MemoryStats(
                 totalRAM: totalRAM, freePages: 0, activePages: 0,
-                inactivePages: 0, wiredPages: 0, compressedPages: 0,
+                inactivePages: 0, wiredPages: 0, compressedPages: 0, appPages: 0,
                 pageSize: pageSize, swapUsedMB: 0, swapTotalMB: 0
             )
         }
@@ -74,10 +82,15 @@ struct MemoryStats {
             inactivePages: UInt64(vmStats.inactive_count),
             wiredPages: UInt64(vmStats.wire_count),
             compressedPages: UInt64(vmStats.compressor_page_count),
+            appPages: appPages(anonymous: UInt64(vmStats.internal_page_count), purgeable: UInt64(vmStats.purgeable_count)),
             pageSize: pageSize,
             swapUsedMB: swap.used,
             swapTotalMB: swap.total
         )
+    }
+
+    static func appPages(anonymous: UInt64, purgeable: UInt64) -> UInt64 {
+        anonymous > purgeable ? anonymous - purgeable : 0
     }
 
     static func getSwapUsage() -> (used: Double, total: Double) {
