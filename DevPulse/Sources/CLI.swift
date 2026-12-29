@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "servers", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "writers", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "render-popover", "help", "--help", "-h", "version", "--version",
     ]
 
@@ -68,6 +68,7 @@ enum CLI {
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
         case "churn":             return runChurn(flags: flags, json: json)
+        case "writers":           return runWriters(flags: flags, json: json)
         case "timeline":          return runTimeline(flags: flags, json: json)
         case "render-popover":    return runRenderPopover(flags: flags)
         case "chrome":            return runChrome(flags: flags, json: json)
@@ -882,6 +883,7 @@ enum CLI {
                     [--thin-snapshots] or idle and fully committed; --clean
                                        removes them (branches stay);
                                        --thin-snapshots frees the space now
+          writers [--seconds N]        programs that write most to the disk
           churn [--hours N]            folders with the most file changes, and
                                        the hours in which fseventsd grew
           timeline [--hours N] [--png FILE] [--dark]

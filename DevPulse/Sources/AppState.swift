@@ -35,6 +35,8 @@ class AppState: ObservableObject {
     @Published var worktreeSummary: WorktreeSummary? = nil
     @Published var topChurn: ChurnTop? = nil
     /// The folder that grew most in the last 2 hours (1 GB or more).
+    /// The programs that wrote most to the disk in the last hour.
+    @Published var diskWriters: [DiskWriter] = []
     @Published var topGrowth: FolderGrowth? = nil
     /// Hours until the disk is full at the current rate; nil when it does not fill fast.
     @Published var diskHoursUntilFull: Double? = nil

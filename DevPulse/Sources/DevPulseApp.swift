@@ -45,6 +45,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     /// GPU load samples since the last timeline snapshot; the snapshot stores their average.
     private var gpuLoadSamples: [Int] = []
     private let cpuLoad = CPULoad()
+    private let diskWriters = DiskWriters()
     private let swapTracker = SwapTracker()
     private let ollamaMonitor = OllamaMonitor()
     private var activePull: OllamaPullManager?
@@ -236,6 +237,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
                 let rows = readPSTable()
                 let j = getAgentJobs(rows: rows), p = PauseController.pausedPids()
                 let s = getAgentSessionUsage(rows: rows)
+                let w = self.diskWriters.sample(rows: rows)
+                DispatchQueue.main.async { if self.appState.diskWriters != w { self.appState.diskWriters = w } }
                 lock.lock(); agentJobs = j; pausedPids = p; agentSessions = s; lock.unlock()
             }
 
