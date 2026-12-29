@@ -133,6 +133,11 @@ struct PausedEntry: Codable, Equatable {
     /// What the user paused (an agent job, an app family) — for display.
     let label: String
     let pausedAt: Date
+    /// Id of the guardrail pause. Nil when the user paused it: then only the
+    /// user resumes it.
+    var guardrailPause: String? = nil
+    /// Memory of the whole job when the guardrail paused it.
+    var memoryMB: Int? = nil
 }
 
 /// Start time and stopped state of a live process, via libproc.
@@ -144,7 +149,11 @@ func processStartAndStopped(_ pid: Int32) -> (start: UInt64, stopped: Bool)? {
 }
 
 enum PauseStore {
+    /// Tests set this, so that they do not change the real file.
+    static var testPath: URL?
+
     static var path: URL {
+        if let testPath { return testPath }
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let dir = support.appendingPathComponent("DevPulse")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -187,11 +196,50 @@ struct PauseResult {
 }
 
 enum PauseController {
+    /// paused.json is read, changed and written back: one change at a time.
+    private static let lock = NSRecursiveLock()
+
+    /// The entries after a pause of `new`. A process that the user paused
+    /// stays the user's, also when the guardrail pauses its parent.
+    static func merge(_ old: [PausedEntry], stillStopped: Set<Int32>, adding new: [PausedEntry]) -> [PausedEntry] {
+        var out = old
+        for n in new {
+            if n.guardrailPause != nil, stillStopped.contains(n.pid),
+               out.contains(where: { $0.pid == n.pid && $0.guardrailPause == nil }) { continue }
+            out.removeAll { $0.pid == n.pid }
+            out.append(n)
+        }
+        return out
+    }
+
+    /// Resume one guardrail pause: exactly the processes it stopped, children
+    /// first. Not their other children, which the user may have paused.
+    static func resume(guardrailPause id: String) -> [(pid: Int32, name: String)] {
+        lock.lock(); defer { lock.unlock() }
+        let live = PauseStore.live()
+        var resumed: [(pid: Int32, name: String)] = []
+        for e in live.reversed() where e.guardrailPause == id {
+            guard processStartAndStopped(e.pid)?.stopped == true, kill(e.pid, SIGCONT) == 0 else { continue }
+            resumed.append((e.pid, e.name))
+        }
+        PauseStore.save(live.filter { $0.guardrailPause != id })
+        return resumed
+    }
+
+    /// Guardrail pauses with at least one process that is still stopped.
+    static func guardrailPauses() -> [GuardrailPause] {
+        lock.lock(); defer { lock.unlock() }
+        return GuardrailPause.groups(PauseStore.live().filter {
+            $0.guardrailPause != nil && processStartAndStopped($0.pid)?.stopped == true
+        })
+    }
+
     /// SIGSTOP `roots` and their descendants, skipping anything `PauseSafety`
     /// refuses. Parents are stopped before children so a supervisor can't
     /// react by respawning workers.
     @discardableResult
-    static func pause(roots: [Int32], label: String, rows: [PSRow]? = nil) -> PauseResult {
+    static func pause(roots: [Int32], label: String, rows: [PSRow]? = nil, guardrailMB: Int? = nil) -> PauseResult {
+        lock.lock(); defer { lock.unlock() }
         let rows = rows ?? readPSTable()
         let byPid = Dictionary(rows.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         let plan = PauseSafety.plan(
@@ -199,15 +247,18 @@ enum PauseController {
             userProtected: Preferences.shared.guardrailProtectedApps
         )
         var result = PauseResult(refused: plan.refused)
-        var entries = PauseStore.live()
+        let old = PauseStore.live()
+        let stillStopped = Set(old.map(\.pid).filter { processStartAndStopped($0)?.stopped == true })
+        let id = guardrailMB == nil ? nil : UUID().uuidString
+        var new: [PausedEntry] = []
         for pid in plan.allowed {
             guard let start = processStartAndStopped(pid)?.start, kill(pid, SIGSTOP) == 0 else { continue }
             let name = byPid[pid]?.name ?? "pid \(pid)"
             result.stopped.append((pid, name))
-            entries.removeAll { $0.pid == pid }
-            entries.append(PausedEntry(pid: pid, name: name, startTime: start, label: label, pausedAt: Date()))
+            new.append(PausedEntry(pid: pid, name: name, startTime: start, label: label, pausedAt: Date(),
+                                   guardrailPause: id, memoryMB: guardrailMB))
         }
-        PauseStore.save(entries)
+        PauseStore.save(merge(old, stillStopped: stillStopped, adding: new))
         return result
     }
 
@@ -215,6 +266,7 @@ enum PauseController {
     /// Resumes only processes that are stopped; a no-op on running ones.
     @discardableResult
     static func resume(roots: [Int32], rows: [PSRow]? = nil) -> [(pid: Int32, name: String)] {
+        lock.lock(); defer { lock.unlock() }
         let rows = rows ?? readPSTable()
         let byPid = Dictionary(rows.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         var order: [Int32] = []
@@ -244,6 +296,7 @@ enum PauseController {
 
     /// Pids DevPulse paused that are still stopped — what the UI marks "Paused".
     static func pausedPids() -> Set<Int32> {
-        Set(PauseStore.live().filter { processStartAndStopped($0.pid)?.stopped == true }.map(\.pid))
+        lock.lock(); defer { lock.unlock() }
+        return Set(PauseStore.live().filter { processStartAndStopped($0.pid)?.stopped == true }.map(\.pid))
     }
 }

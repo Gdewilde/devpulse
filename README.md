@@ -125,6 +125,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM â€
 - Paused state is kept in `~/Library/Application Support/DevPulse/paused.json` (with each process's start time, so a recycled pid is never mistaken for a paused one): the popover shows "Paused" across refreshes, and the CLI and app share it
 - `devpulse pause <pid|name>` / `devpulse resume <pid|name|all>`
 - The guardrail pauses agent jobs instead of killing them by default, and can pause instead of kill for everything else
+- What the guardrail paused continues by itself: after 2 minutes of normal pressure, one job at a time, the smallest first, and only when its memory fits. A job that must be paused again waits longer each time (30 minutes at most). One notice tells you when a job stays paused for 30 minutes. Jobs you paused yourself stay paused. Turn it off in Settings
 
 **Resource Budget** _(v1.8)_
 - `devpulse budget` â€” an admission check agents call before heavy work: free cores (sampled), available memory, swap, kernel pressure, and optionally how long you've been away from the keyboard
@@ -233,8 +234,8 @@ the largest hog to keep the box alive.
 With _Pause agent jobs instead of killing them_ on, the guardrail's first move
 at critical pressure is to SIGSTOP the heaviest agent job (a process a Claude
 Code / Codex session started) instead of killing anything. The job keeps its
-work; resume it from the popover or with `devpulse resume all`. A paused
-process still holds its memory, but nothing touches it, so the kernel
+work and continues by itself when pressure is normal again; to resume it
+sooner, use the popover or `devpulse resume all`. A paused process still holds its memory, but nothing touches it, so the kernel
 compresses or swaps it out first, and its CPU is free at once. If pressure is
 still critical after the cooldown, the guardrail moves on to the next
 offender. _Pause instead of kill for everything else_ extends this to every

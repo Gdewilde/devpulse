@@ -20,7 +20,8 @@ import UserNotifications
 //                        system daemon, or an app big enough to matter) and
 //                        DevPulse ASKS. It never kills without a yes. Agent
 //                        jobs are still paused automatically: a pause keeps
-//                        the work and is undone with resume.
+//                        the work. They continue by themselves when the
+//                        pressure is normal again (AutoResume).
 //   4. See leaks early  — samples memory every 5 minutes and flags a process
 //                        that keeps growing, hours before it causes pressure.
 
@@ -39,6 +40,7 @@ final class MemoryGuardrail {
     /// Process names the user said "Not Now" to, until the given date.
     private var snoozed: [String: Date] = [:]
     private var trend = MemoryTrend()
+    private var autoResume = AutoResume()
     private var lastLeakNotice: [String: Date] = [:]
 
     // Tunables
@@ -134,6 +136,7 @@ final class MemoryGuardrail {
         // the kernel can still say "warning" with swap and disk almost full,
         // just before macOS shows its "out of application memory" dialog.
         let level: MemoryPressureLevel = swapRoomIsLow() ? .critical : kernelLevel
+        resumeWhenNormal(isNormal: !level.isUnderPressure)
         guard level.isUnderPressure else { return }
 
         let procs = getTopProcesses(limit: 8)
@@ -194,6 +197,35 @@ final class MemoryGuardrail {
         return "\(job.label) (detached)"
     }
 
+    // MARK: - Resume
+
+    /// Resume the jobs that the guardrail paused, one at a time, when pressure
+    /// stays normal. Send one notice for a job that stays paused.
+    private func resumeWhenNormal(isNormal: Bool, now: Date = Date()) {
+        autoResume.note(isNormal: isNormal, now: now)
+        let paused = PauseController.guardrailPauses()
+        guard !paused.isEmpty else { return }
+
+        if prefs.guardrailAutoResume {
+            let stats = MemoryStats.current()
+            let reserve = AgentRoom.reserveMB(totalMB: totalRAMMB, swapMB: Int(stats.swapUsedMB))
+            if let p = autoResume.next(paused, freeMB: Int(stats.freeGB * 1024), reserveMB: reserve, now: now) {
+                let resumed = PauseController.resume(guardrailPause: p.id)
+                autoResume.didResume(p, now: now)
+                guard !resumed.isEmpty else { return }
+                let minutes = max(1, Int(now.timeIntervalSince(p.pausedAt) / 60))
+                log("Resumed \(p.label) after \(minutes) min: memory pressure is normal (pids: \(resumed.map(\.pid)))")
+                DispatchQueue.main.async { [weak self] in self?.appState?.lastGuardrailEvent = "Resumed \(p.label)" }
+                return
+            }
+        }
+        for p in autoResume.dueNotices(paused, now: now) {
+            log("Still paused after 30 min: \(p.label) (\(format(mb: p.mb)))")
+            notify(title: "Still paused: \(p.label)",
+                   body: "The guardrail paused it more than 30 minutes ago. Resume it from DevPulse or with: devpulse resume all")
+        }
+    }
+
     // MARK: - Pause
 
     /// SIGSTOP a target and its children. Shares the kill cooldown. Returns
@@ -202,7 +234,7 @@ final class MemoryGuardrail {
     private func attemptPause(pids: [Int32], label: String, freedMB: Int) -> Bool {
         let now = Date()
         guard now.timeIntervalSince(lastKill) >= killCooldown else { return true }
-        let result = PauseController.pause(roots: pids, label: label)
+        let result = PauseController.pause(roots: pids, label: label, guardrailMB: freedMB)
         guard !result.stopped.isEmpty else { return false }
         lastKill = now
         OffenderLog.shared.record(name: label, kind: "paused", mb: freedMB)
@@ -211,7 +243,10 @@ final class MemoryGuardrail {
         log("CRITICAL pressure — paused \(label) (\(sizeStr), pids: \(result.stopped.map(\.pid)))")
         notify(
             title: "Guardrail paused \(label)",
-            body: "Critical memory pressure. Paused (not killed) \(label), \(sizeStr). Resume it from DevPulse or with: devpulse resume all"
+            body: "Critical memory pressure. Paused (not killed) \(label), \(sizeStr). "
+                + (prefs.guardrailAutoResume
+                    ? "It continues when memory is normal again. To resume it now: devpulse resume all"
+                    : "Resume it from DevPulse or with: devpulse resume all")
         )
         DispatchQueue.main.async { [weak self] in
             self?.appState?.lastGuardrailEvent = "Paused \(label) (\(sizeStr)) — critical pressure"
