@@ -10,6 +10,8 @@ struct MemoryStats {
     let inactivePages: UInt64
     let wiredPages: UInt64
     let compressedPages: UInt64
+    /// Memory of apps: anonymous pages that macOS cannot simply drop.
+    let appPages: UInt64
     let pageSize: UInt64
     let swapUsedMB: Double
     let swapTotalMB: Double
@@ -21,9 +23,15 @@ struct MemoryStats {
     var wiredBytes: UInt64 { wiredPages * pageSize }
     var compressedBytes: UInt64 { compressedPages * pageSize }
 
-    var usedBytes: UInt64 { activeBytes + wiredBytes + compressedBytes }
+    var appBytes: UInt64 { appPages * pageSize }
+
+    /// "Memory Used" of Activity Monitor: app memory, wired and compressed.
+    /// Not the active pages: those include cached files, and leave out app
+    /// memory that was not touched for a while.
+    var usedBytes: UInt64 { min(totalRAM, appBytes + wiredBytes + compressedBytes) }
     var usedGB: Double { Double(usedBytes) / 1_073_741_824 }
-    var freeGB: Double { Double(freeBytes + inactiveBytes) / 1_073_741_824 }
+    /// Free RAM plus cached files, which macOS drops when an app needs room.
+    var freeGB: Double { Double(totalRAM - usedBytes) / 1_073_741_824 }
     var compressedGB: Double { Double(compressedBytes) / 1_073_741_824 }
     var swapUsedGB: Double { swapUsedMB / 1024 }
 
@@ -60,7 +68,7 @@ struct MemoryStats {
         guard result == KERN_SUCCESS else {
             return MemoryStats(
                 totalRAM: totalRAM, freePages: 0, activePages: 0,
-                inactivePages: 0, wiredPages: 0, compressedPages: 0,
+                inactivePages: 0, wiredPages: 0, compressedPages: 0, appPages: 0,
                 pageSize: pageSize, swapUsedMB: 0, swapTotalMB: 0
             )
         }
@@ -74,10 +82,15 @@ struct MemoryStats {
             inactivePages: UInt64(vmStats.inactive_count),
             wiredPages: UInt64(vmStats.wire_count),
             compressedPages: UInt64(vmStats.compressor_page_count),
+            appPages: appPages(anonymous: UInt64(vmStats.internal_page_count), purgeable: UInt64(vmStats.purgeable_count)),
             pageSize: pageSize,
             swapUsedMB: swap.used,
             swapTotalMB: swap.total
         )
+    }
+
+    static func appPages(anonymous: UInt64, purgeable: UInt64) -> UInt64 {
+        anonymous > purgeable ? anonymous - purgeable : 0
     }
 
     static func getSwapUsage() -> (used: Double, total: Double) {
@@ -253,9 +266,10 @@ private func parseStorageSize(_ s: String) -> Int {
 
 // MARK: - GPU / Unified Memory for AI
 
-struct GPUMemoryInfo {
+struct GPUMemoryInfo: Equatable {
     let allocatedMB: Int        // Currently allocated by GPU (system-wide)
     let recommendedMaxMB: Int   // Metal's recommended working set size
+    var loadPercent: Int? = nil // GPU load now, 0-100 (system-wide); nil when the driver does not report it
 
     var allocatedGB: Double { Double(allocatedMB) / 1024 }
     var recommendedMaxGB: Double { Double(recommendedMaxMB) / 1024 }
@@ -281,45 +295,59 @@ struct GPUMemoryInfo {
 /// Cached Metal device — expensive to create, safe to reuse.
 private let cachedMetalDevice: MTLDevice? = MTLCreateSystemDefaultDevice()
 
-/// Query system-wide GPU memory usage via IOKit + Metal on Apple Silicon.
+/// Query system-wide GPU memory usage and load via IOKit + Metal on Apple Silicon.
 func getGPUMemoryInfo() -> GPUMemoryInfo? {
     guard let device = cachedMetalDevice else { return nil }
 
     let recommendedMax = Int(device.recommendedMaxWorkingSetSize / 1_048_576)
-    let allocated = getSystemGPUMemoryMB() ?? Int(device.currentAllocatedSize / 1_048_576)
+    let performance = getSystemGPUPerformance()
+    let allocated = performance.inUseMB ?? Int(device.currentAllocatedSize / 1_048_576)
 
     return GPUMemoryInfo(
         allocatedMB: allocated,
-        recommendedMaxMB: recommendedMax
+        recommendedMaxMB: recommendedMax,
+        loadPercent: performance.loadPercent
     )
 }
 
-/// Read system-wide GPU "In use system memory" from IOAccelerator.
-private func getSystemGPUMemoryMB() -> Int? {
+/// The values DevPulse uses from an IOAccelerator "PerformanceStatistics" dictionary.
+struct GPUPerformance: Equatable {
+    var inUseMB: Int?
+    var loadPercent: Int?
+
+    init(inUseMB: Int? = nil, loadPercent: Int? = nil) {
+        self.inUseMB = inUseMB
+        self.loadPercent = loadPercent
+    }
+
+    init(statistics: [String: Any]) {
+        inUseMB = (statistics["In use system memory"] as? NSNumber).map { Int($0.int64Value / 1_048_576) }
+        loadPercent = (statistics["Device Utilization %"] as? NSNumber).map { min(max($0.intValue, 0), 100) }
+    }
+}
+
+/// Read system-wide GPU memory and load from IOAccelerator. With more than
+/// one GPU: the memory of the first that reports it, and the highest load.
+private func getSystemGPUPerformance() -> GPUPerformance {
+    var result = GPUPerformance()
     var iterator: io_iterator_t = 0
     let matching = IOServiceMatching("IOAccelerator")
     guard IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iterator) == KERN_SUCCESS else {
-        return nil
+        return result
     }
     defer { IOObjectRelease(iterator) }
 
-    var service = IOIteratorNext(iterator)
-    while service != 0 {
+    while case let service = IOIteratorNext(iterator), service != 0 {
         defer { IOObjectRelease(service) }
 
         var properties: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &properties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
-              let dict = properties?.takeRetainedValue() as? [String: Any] else {
-            service = IOIteratorNext(iterator)
-            continue
-        }
+              let dict = properties?.takeRetainedValue() as? [String: Any],
+              let statistics = dict["PerformanceStatistics"] as? [String: Any] else { continue }
 
-        if let perfStats = dict["PerformanceStatistics"] as? [String: Any],
-           let inUse = perfStats["In use system memory"] as? Int64 {
-            return Int(inUse / 1_048_576)
-        }
-
-        service = IOIteratorNext(iterator)
+        let gpu = GPUPerformance(statistics: statistics)
+        if result.inUseMB == nil { result.inUseMB = gpu.inUseMB }
+        if let load = gpu.loadPercent { result.loadPercent = max(result.loadPercent ?? 0, load) }
     }
-    return nil
+    return result
 }

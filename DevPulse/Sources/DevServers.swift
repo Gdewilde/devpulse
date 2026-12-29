@@ -175,15 +175,6 @@ enum DevServerRules {
 
 // MARK: - Live system
 
-/// Physical footprint in MB: what Activity Monitor shows, swap included.
-func processFootprintMB(_ pid: Int32) -> Int {
-    var info = rusage_info_v4()
-    let ok = withUnsafeMutablePointer(to: &info) {
-        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
-    }
-    return ok == 0 ? Int(info.ri_phys_footprint / 1_048_576) : 0
-}
-
 /// Dev servers older than `minAgeSec`, largest first. Uses two short tools
 /// (`ps`, `lsof`) and `launchctl list`: call off main.
 func getOldDevServers(minAgeSec: Int = DevServerRules.minAgeSec) -> [OldDevServer] {

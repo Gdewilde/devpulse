@@ -18,8 +18,11 @@ extension CLI {
 
         let stats = MemoryStats.current()
         let gpu = getGPUMemoryInfo()
+        let cpu = CPULoad()
+        _ = cpu.next()
         let ollama = OllamaMonitor().getStatus()
         let procs = getTopProcesses(limit: 8)
+        let docker = getDockerStats()
         let rows = readPSTable()
         let jobs = getAgentJobs(rows: rows)
         let sessions = getAgentSessionUsage(rows: rows)
@@ -41,6 +44,8 @@ extension CLI {
             state.ollamaStatus = ollama
             state.aiMemoryBudget = AIMemoryBudget.calculate(stats: stats, gpu: gpu, ollama: ollama)
             state.processes = procs
+            state.dockerStats = docker
+            state.cpuLoadPercent = cpu.next()
             state.agentJobs = jobs
             state.agentSessions = sessions
             state.modelResults = models

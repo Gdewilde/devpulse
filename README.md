@@ -17,6 +17,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 
 **GPU / VRAM Monitoring**
 - Real-time GPU memory tracking via Metal + IOKit (system-wide)
+- GPU load in percent (system-wide), with a 24 h history in the timeline
 - Shows GPU allocated and available headroom for local AI models
 - Unified memory awareness for Apple Silicon
 
@@ -114,7 +115,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 **Agent Jobs** _(v1.8)_
 - Attributes heavy processes to the coding-agent session that started them (Claude Code, Codex, Gemini CLI, aider, goose, opencode…) by walking the parent-pid tree: `claude → zsh → node → python`
 - Jobs that were `nohup`'d or disowned and reparented to launchd are matched to a live session by working folder, and marked as such; when no session folder matches, they are listed as **detached, parent unknown** rather than blamed on anyone
-- Popover section "Agent jobs": per session (`claude · scene-pipeline`), each heavy child (CPU ≥ 50% or RSS ≥ 1 GB) with name, CPU%, RSS and elapsed time
+- Popover section "Agent jobs": per session (`claude · scene-pipeline`), each heavy child (CPU ≥ 50% or memory ≥ 1 GB) with name, CPU%, memory (as in Activity Monitor) and elapsed time
 - `devpulse jobs [--json]` for the same from the terminal or another agent
 
 **Pause / Resume** _(v1.8)_
@@ -147,6 +148,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
 - `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
 - Each 30 minutes DevPulse also measures the size of the busiest folders. The disk prompt, doctor and the popover ("Grows fast") name the folders that grew 1 GB or more in 2 hours. `devpulse churn` lists each measured folder with its growth
+- `devpulse writers` shows which programs write most to the disk now, and since they started (your own processes; macOS hides the counters of system processes). The popover names the top one when it wrote 1 GB or more in the last hour
 - `devpulse doctor` is one list of what to look at: memory pressure and swap room, disk and time to full (with purgeable space and the Time Machine local snapshots behind it), old swap that still holds disk space, the folders that grow, fseventsd, file changes, Docker Desktop (does it answer), repeat offenders and rules. Each item is OK, WATCH or ACT with the fix. It exits 1 when an item is ACT
 
 **Learn from answers** _(v1.8)_
@@ -275,9 +277,10 @@ devpulse disk                                    # free space and quick wins
 devpulse disk --clean --test-builds              # also empty .cache/test-builds in idle projects
 devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktrees
 devpulse churn                                   # folders with the most file changes, and their sizes
+devpulse writers                                 # programs that write most to the disk
 devpulse offenders                               # processes that keep causing trouble
 devpulse rules                                   # actions DevPulse does without asking
-devpulse timeline --png chart.png                # 24 h chart of memory, swap and disk
+devpulse timeline --png chart.png                # 24 h chart of memory, swap, GPU load and disk
 ```
 
 `status` and `watch` include battery — percent, AC state, time-to-empty,

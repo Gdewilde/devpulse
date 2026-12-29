@@ -190,13 +190,7 @@ enum ResourceBudget {
         let after = cpuTicks()
 
         var busy = 0.0
-        if let before, let after, before.count == after.count {
-            for (b, a) in zip(before, after) {
-                let total = Double(a.total &- b.total)
-                guard total > 0 else { continue }
-                busy += Double(a.busy &- b.busy) / total
-            }
-        }
+        if let before, let after { busy = CPULoad.busyCores(from: before, to: after) ?? 0 }
 
         let stats = MemoryStats.current()
         return BudgetSample(
@@ -211,7 +205,7 @@ enum ResourceBudget {
     }
 
     /// Per-core (busy, total) tick counters from the Mach host.
-    private static func cpuTicks() -> [(busy: UInt64, total: UInt64)]? {
+    static func cpuTicks() -> [(busy: UInt64, total: UInt64)]? {
         var cpuCount: natural_t = 0
         var info: processor_info_array_t?
         var infoCount: mach_msg_type_number_t = 0
@@ -244,5 +238,38 @@ enum ResourceBudget {
         guard let prop = IORegistryEntryCreateCFProperty(service, "HIDIdleTime" as CFString, kCFAllocatorDefault, 0)?
             .takeRetainedValue() as? NSNumber else { return nil }
         return Int(prop.uint64Value / 1_000_000_000)
+    }
+}
+
+// MARK: - CPU load
+
+/// CPU load of the whole Mac, 0 to 100, as "User" plus "System" in Activity
+/// Monitor. Each reading covers the time since the reading before it.
+final class CPULoad {
+    typealias Ticks = [(busy: UInt64, total: UInt64)]
+    private var last: Ticks?
+
+    /// Nil on the first call: a load needs two readings.
+    func next() -> Int? {
+        let now = ResourceBudget.cpuTicks()
+        defer { last = now }
+        guard let last, let now else { return nil }
+        return Self.percent(from: last, to: now)
+    }
+
+    static func percent(from: Ticks, to: Ticks) -> Int? {
+        busyCores(from: from, to: to).map { Int(($0 / Double(to.count) * 100).rounded()) }
+    }
+
+    /// Nil when the readings do not match or no time passed.
+    static func busyCores(from: Ticks, to: Ticks) -> Double? {
+        guard from.count == to.count else { return nil }
+        var busy = 0.0
+        var measured = false
+        for (b, a) in zip(from, to) where a.total > b.total && a.busy >= b.busy {
+            busy += Double(a.busy - b.busy) / Double(a.total - b.total)
+            measured = true
+        }
+        return measured ? busy : nil
     }
 }

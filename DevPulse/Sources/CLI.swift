@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "servers", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "writers", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "render-popover", "help", "--help", "-h", "version", "--version",
     ]
 
@@ -68,6 +68,7 @@ enum CLI {
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
         case "churn":             return runChurn(flags: flags, json: json)
+        case "writers":           return runWriters(flags: flags, json: json)
         case "timeline":          return runTimeline(flags: flags, json: json)
         case "render-popover":    return runRenderPopover(flags: flags)
         case "chrome":            return runChrome(flags: flags, json: json)
@@ -88,8 +89,19 @@ enum CLI {
 
     // MARK: - Commands
 
+    /// The "gpu" object of `status --json` and `watch`.
+    static func gpuJSON(_ gpu: GPUMemoryInfo) -> [String: Any] {
+        var out: [String: Any] = ["allocatedMB": gpu.allocatedMB, "ceilingMB": gpu.recommendedMaxMB]
+        if let load = gpu.loadPercent { out["loadPercent"] = load }
+        return out
+    }
+
     static func runStatus(json: Bool) -> Int32 {
         let stats = MemoryStats.current()
+        let cpu = CPULoad()
+        _ = cpu.next()
+        Thread.sleep(forTimeInterval: 0.5)
+        let cpuPercent = cpu.next()
         let gpu = getGPUMemoryInfo()
         let battery = getBatteryStats()
         let zombies = getZombieProcesses()
@@ -117,11 +129,9 @@ enum CLI {
                     "projects": inactive.map(\.project),
                 ],
             ]
+            if let cpuPercent { out["cpu"] = ["loadPercent": cpuPercent] }
             if let gpu {
-                out["gpu"] = [
-                    "allocatedMB": gpu.allocatedMB,
-                    "ceilingMB": gpu.recommendedMaxMB,
-                ]
+                out["gpu"] = gpuJSON(gpu)
             }
             if let b = battery {
                 var bd: [String: Any] = [
@@ -140,8 +150,10 @@ enum CLI {
         print(String(format: "memory  %.1f / %.1f GB  (%.0f%%)  [%@]",
                      stats.usedGB, stats.totalGB, stats.usedPercent, stats.status.rawValue))
         print(String(format: "swap    %.1f GB", stats.swapUsedGB))
+        if let cpuPercent { print("cpu     load \(cpuPercent)%") }
         if let gpu {
-            print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB))
+            print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB)
+                  + (gpu.loadPercent.map { "  load \($0)%" } ?? ""))
         }
         if let b = battery {
             let charge = b.onAC ? (b.isCharging ? "charging" : "AC") : "battery"
@@ -168,6 +180,14 @@ enum CLI {
         return 0
     }
 
+    /// Text cut and padded to a column. Not `String(format: "%s")`: that needs
+    /// a C string and crashes with a Swift String.
+    static func column(_ text: String, _ width: Int, right: Bool = false) -> String {
+        let t = String(text.prefix(width))
+        let pad = String(repeating: " ", count: width - t.count)
+        return right ? pad + t : t + pad
+    }
+
     static func runProcesses(flags: [String], json: Bool) -> Int32 {
         let limit = parseIntFlag(flags, name: "-n") ?? 8
         let procs = getTopProcesses(limit: limit)
@@ -186,11 +206,8 @@ enum CLI {
         }
 
         for p in procs {
-            let line = String(format: "%-25s %8s  (%d procs)",
-                              String(p.displayName.prefix(25)),
-                              formatMB(p.memoryMB),
-                              p.childCount)
-            print(line)
+            print(column(p.displayName, 25) + " " + column(formatMB(p.memoryMB), 8, right: true)
+                  + "  (\(p.childCount) procs)")
             if let bd = p.breakdownSummary {
                 print("    \(bd)")
             }
@@ -223,11 +240,8 @@ enum CLI {
         }
 
         for z in zombies {
-            print(String(format: "%-20s %-12s %5d procs  %s",
-                         String(z.project.prefix(20)),
-                         z.kind.rawValue,
-                         z.count,
-                         formatMB(z.totalMB)))
+            print(column(z.project, 20) + " " + column(z.kind.rawValue, 12) + " "
+                  + column("\(z.count)", 5, right: true) + " procs  " + formatMB(z.totalMB))
         }
         let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
         let totalCount = zombies.reduce(0) { $0 + $1.count }
@@ -527,7 +541,7 @@ enum CLI {
                     "usedPercent": stats.usedPercent,
                     "status": stats.status.rawValue,
                 ],
-                "gpu": gpu.map { ["allocatedMB": $0.allocatedMB, "ceilingMB": $0.recommendedMaxMB] } as Any,
+                "gpu": gpu.map(gpuJSON) as Any,
                 "battery": batteryDict as Any,
                 "zombies": [
                     "count": zombies.reduce(0) { $0 + $1.count },
@@ -875,6 +889,7 @@ enum CLI {
                     [--thin-snapshots] or idle and fully committed; --clean
                                        removes them (branches stay);
                                        --thin-snapshots frees the space now
+          writers [--seconds N]        programs that write most to the disk
           churn [--hours N]            folders with the most file changes, and
                                        the hours in which fseventsd grew
           timeline [--hours N] [--png FILE] [--dark]

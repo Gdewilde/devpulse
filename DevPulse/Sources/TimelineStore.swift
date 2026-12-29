@@ -13,6 +13,7 @@ struct TimelinePoint {
     let topProcess: String
     let topProcessMB: Int
     var diskFreeMB: Int? = nil
+    var gpuLoadPercent: Int? = nil
 }
 
 struct TimelineEvent {
@@ -83,13 +84,21 @@ class TimelineStore {
         """)
         // Added in v1.8: free disk space. Fails harmlessly when the column exists.
         exec("ALTER TABLE snapshots ADD COLUMN disk_free_mb INTEGER")
+        // Added in v1.8: GPU load, the average since the snapshot before.
+        exec("ALTER TABLE snapshots ADD COLUMN gpu_load INTEGER")
         exec("CREATE INDEX IF NOT EXISTS idx_snapshots_ts ON snapshots(timestamp)")
         exec("CREATE INDEX IF NOT EXISTS idx_events_ts ON events(timestamp)")
     }
 
     // MARK: - Recording
 
-    func recordSnapshot(stats: MemoryStats, topProcess: ProcessInfo_Memory?, diskFreeMB: Int? = nil) {
+    /// The rounded average, or nil when there are no samples.
+    static func average(_ samples: [Int]) -> Int? {
+        samples.isEmpty ? nil : Int((Double(samples.reduce(0, +)) / Double(samples.count)).rounded())
+    }
+
+    func recordSnapshot(stats: MemoryStats, topProcess: ProcessInfo_Memory?, diskFreeMB: Int? = nil,
+                        gpuLoadPercent: Int? = nil) {
         let ts = Date().timeIntervalSince1970
         let usedMB = Int(stats.usedGB * 1024)
         let swapMB = Int(stats.swapUsedGB * 1024)
@@ -98,8 +107,8 @@ class TimelineStore {
         let procMB = topProcess?.memoryMB ?? 0
 
         exec("""
-            INSERT OR REPLACE INTO snapshots (timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb, disk_free_mb)
-            VALUES (\(ts), \(usedMB), \(swapMB), \(compressedMB), '\(sanitize(procName))', \(procMB), \(diskFreeMB.map(String.init) ?? "NULL"))
+            INSERT OR REPLACE INTO snapshots (timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb, disk_free_mb, gpu_load)
+            VALUES (\(ts), \(usedMB), \(swapMB), \(compressedMB), '\(sanitize(procName))', \(procMB), \(diskFreeMB.map(String.init) ?? "NULL"), \(gpuLoadPercent.map(String.init) ?? "NULL"))
         """)
     }
 
@@ -157,7 +166,7 @@ class TimelineStore {
         var results: [TimelinePoint] = []
 
         var stmt: OpaquePointer?
-        let query = "SELECT timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb, disk_free_mb FROM snapshots WHERE timestamp > \(cutoff) ORDER BY timestamp"
+        let query = "SELECT timestamp, used_mb, swap_mb, compressed_mb, top_process, top_process_mb, disk_free_mb, gpu_load FROM snapshots WHERE timestamp > \(cutoff) ORDER BY timestamp"
 
         if sqlite3_prepare_v2(db, query, -1, &stmt, nil) == SQLITE_OK {
             while sqlite3_step(stmt) == SQLITE_ROW {
@@ -168,11 +177,13 @@ class TimelineStore {
                 let proc = String(cString: sqlite3_column_text(stmt, 4))
                 let procMB = Int(sqlite3_column_int(stmt, 5))
                 let disk: Int? = sqlite3_column_type(stmt, 6) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 6))
+                let gpu: Int? = sqlite3_column_type(stmt, 7) == SQLITE_NULL ? nil : Int(sqlite3_column_int(stmt, 7))
 
                 results.append(TimelinePoint(
                     timestamp: Date(timeIntervalSince1970: ts),
                     usedMB: used, swapMB: swap, compressedMB: compressed,
-                    topProcess: proc, topProcessMB: procMB, diskFreeMB: disk
+                    topProcess: proc, topProcessMB: procMB, diskFreeMB: disk,
+                    gpuLoadPercent: gpu
                 ))
             }
         }
@@ -252,7 +263,8 @@ class TimelineStore {
             guard i % sampleRate == 0 else { continue }
             let time = df.string(from: snap.timestamp)
             let bar = String(repeating: "█", count: min(snap.usedMB / 1024, 64))
-            lines.append("\(time)  \(String(format: "%2d", snap.usedMB / 1024))G |\(bar)")
+            let gpu = snap.gpuLoadPercent.map { "  gpu \($0)%" } ?? ""
+            lines.append("\(time)  \(String(format: "%2d", snap.usedMB / 1024))G |\(bar)\(gpu)")
         }
 
         return lines.joined(separator: "\n")
