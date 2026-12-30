@@ -120,6 +120,7 @@ class Preferences: ObservableObject {
     // MARK: - Init
 
     init() {
+        LegacyDefaults.migrateIfNeeded()
         let d = UserDefaults.standard
 
         // Register defaults
