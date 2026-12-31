@@ -27,6 +27,27 @@ final class CLIArgumentsTests: XCTestCase {
         XCTAssertNotNil(CLI.argumentProblem("prune", ["--clean", "--only", ""]))
     }
 
+    func testRefusesWrongArgumentsForPauseTabsAndBabysit() {
+        for (line, exit) in [("babysit --dry-run", 2), ("babysit --duration 11h", 2), ("babysit 60", 2),
+                             ("tabs --suspend --hours", 2), ("tabs --suspend --hours 5h", 2), ("tabs --suspend 5", 2),
+                             ("tabs --suspend --hours nan", 2), ("tabs --suspend --hours inf", 2), ("tabs --suspend --hours -1", 2),
+                             ("tabs --suspend --dry-run", 2), ("tabs --export --saved", 2),
+                             ("rules --remove", 2), ("rules --remove a b", 2), ("rules --delete fseventsd", 2),
+                             ("pause node python", 64), ("pause node --dry-run", 64), ("resume all node", 64)] as [(String, Int32)] {
+            let (cmd, flags) = split(line)
+            XCTAssertEqual(CLI.stopForArguments(cmd, flags), exit, line)
+        }
+    }
+
+    /// 0 means "fits" and 2 means "fits after an unload" to the agent that calls it.
+    func testAWrongModelSizeIsNotAVerdict() {
+        for line in ["ai --before-load 42GB", "ai --before-load", "ai --before-load --auto-clean",
+                     "ai --before-load 42000 --auto-clean --dry-run"] {
+            let (cmd, flags) = split(line)
+            XCTAssertEqual(CLI.stopForArguments(cmd, flags), 64, line)
+        }
+    }
+
     func testAcceptsTheDocumentedForms() {
         for line in ["clean", "clean --dry-run", "clean --dry-run --json", "clean --kill",
                      "zombies", "zombies --kill", "zombies --json --min-mb 100",
@@ -35,7 +56,12 @@ final class CLIArgumentsTests: XCTestCase {
                      "quarantine", "quarantine --list", "quarantine ~/a ~/b --json", "quarantine --purge --days 0",
                      "undo", "undo 20261226-070000", "agent-files --clean --old-sessions --days 30", "agent-files --orca",
                      "worktrees --all", "worktrees --clean --thin-snapshots", "worktrees --thin-snapshots",
-                     "worktrees --root ~/work --clean", "dupes", "dupes ~/a ~/b --min-mb 50 --clone"] {
+                     "worktrees --root ~/work --clean", "dupes", "dupes ~/a ~/b --min-mb 50 --clone",
+                     "ai", "ai --json", "ai --before-load 42000 --auto-clean --json",
+                     "babysit", "babysit --duration 660 --target-free-mb 8192 --json", "babysit --interval 10 --kill",
+                     "pause 11193", "pause python --json", "pause", "resume all", "resume 11193",
+                     "rules", "rules --remove fseventsd", "tabs", "tabs --suspend --hours 1.5", "tabs --json --hours 4",
+                     "tabs --saved --profile 2", "tabs --export ~/saved-tabs.json"] {
             let (cmd, flags) = split(line)
             XCTAssertNil(CLI.argumentProblem(cmd, flags), line)
             XCTAssertNil(CLI.stopForArguments(cmd, flags), line)
