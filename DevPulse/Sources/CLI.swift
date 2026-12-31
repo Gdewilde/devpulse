@@ -41,6 +41,8 @@ enum CLI {
         let flags = Array(args.dropFirst(2))
         let json = flags.contains("--json")
 
+        if let code = stopForArguments(cmd, flags) { return code }
+
         switch cmd {
         case "status":            return runStatus(json: json)
         case "processes":         return runProcesses(flags: flags, json: json)
