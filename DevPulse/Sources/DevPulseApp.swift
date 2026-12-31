@@ -598,24 +598,6 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             popover.performClose(nil)
             showBabysitDashboard()
 
-        case .fullCheck:
-            popover.performClose(nil)
-            if let scriptPath = Bundle.main.path(forResource: "mem-check", ofType: "sh") {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                p.arguments = ["-a", "Terminal", scriptPath]
-                try? p.run()
-            }
-
-        case .autoFix:
-            popover.performClose(nil)
-            if let scriptPath = Bundle.main.path(forResource: "mem-check", ofType: "sh") {
-                let p = Process()
-                p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-                p.arguments = ["-a", "Terminal", scriptPath, "--args", "--fix"]
-                try? p.run()
-            }
-
         case .restartHungDocker:
             let alert = NSAlert()
             alert.messageText = "Restart Docker Desktop?"
