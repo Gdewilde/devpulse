@@ -43,7 +43,7 @@ extension CLI {
         }
 
         if report.isEmpty {
-            print("no heavy agent jobs (\(report.sessionCount) agent sessions running; heavy = CPU ≥ 50% or RSS ≥ 1 GB)")
+            print("no heavy agent jobs (\(report.sessionCount) agent sessions running; heavy = CPU ≥ 50% or memory ≥ 1 GB)")
             return 0
         }
 

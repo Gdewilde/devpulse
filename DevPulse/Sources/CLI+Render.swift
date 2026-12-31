@@ -18,12 +18,16 @@ extension CLI {
 
         let stats = MemoryStats.current()
         let gpu = getGPUMemoryInfo()
+        let cpu = CPULoad()
+        _ = cpu.next()
         let ollama = OllamaMonitor().getStatus()
         let procs = getTopProcesses(limit: 8)
+        let docker = getDockerStats()
         let rows = readPSTable()
         let jobs = getAgentJobs(rows: rows)
         let sessions = getAgentSessionUsage(rows: rows)
         let models = RAMAdvisor().checkModels()
+        let oldServers = getOldDevServers()
         let disk = currentDiskStatus()
         let store = TimelineStore()
         let chart = TimelineChartData.build(
@@ -40,10 +44,13 @@ extension CLI {
             state.ollamaStatus = ollama
             state.aiMemoryBudget = AIMemoryBudget.calculate(stats: stats, gpu: gpu, ollama: ollama)
             state.processes = procs
+            state.dockerStats = docker
+            state.cpuLoadPercent = cpu.next()
             state.agentJobs = jobs
             state.agentSessions = sessions
             state.modelResults = models
             state.battery = getBatteryStats()
+            state.oldDevServers = oldServers
             state.timelineChart = chart
             if let d = disk {
                 state.diskFreeMB = d.freeMB
@@ -59,6 +66,10 @@ extension CLI {
                 }
                 Divider().padding(.horizontal, 16)
                 AIMemorySection(state: state, onAction: { _ in })
+                if !oldServers.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                    DevServerSection(state: state, onAction: { _ in })
+                }
             }
             .frame(width: 360)
             .background(dark ? Color(white: 0.17) : Color(white: 0.96))

@@ -79,12 +79,15 @@ enum MemoryMap {
     /// The kind of work a process group belongs to, from its display name.
     static func kind(of name: String) -> MemoryShare.Kind {
         let n = name.lowercased()
+        let system = ["windowserver", "kernel_task", "mds", "mdworker", "fseventsd", "wifiagent", "finder", "launchd",
+                      "notificationcenter", "controlcenter", "replayd", "coreaudiod", "spotlight"]
         let agents = ["claude cli", "claude code", "codex", "gemini", "aider", "opencode", "cursor-agent", "amp", "goose", "copilot"]
         let models = ["ollama", "lm studio", "lmstudio", "llama", "mlx", "jan", "msty"]
         let browsers = ["chrome", "safari", "arc", "firefox", "comet", "dia", "brave", "edge", "webkit", "opera", "vivaldi"]
         let dev = ["cursor", "code", "xcode", "docker", "orbstack", "node", "ghostty", "iterm", "terminal", "warp", "zed",
                    "orca", "postgres", "java", "python", "bun", "deno", "tsserver", "ruby", "go", "rust", "simulator",
-                   "android", "jetbrains", "intellij", "webstorm", "colima", "redis", "mysql", "git"]
+                   "com.apple.virtualization", "android", "jetbrains", "intellij", "webstorm", "colima", "redis", "mysql", "git"]
+        if system.contains(where: { n.hasPrefix($0) }) { return .system }
         if n == "claude" || agents.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .agents }
         if models.contains(where: { n.hasPrefix($0) }) { return .models }
         if browsers.contains(where: { n.hasPrefix($0) || n.contains($0) }) { return .browsers }
@@ -95,9 +98,9 @@ enum MemoryMap {
     /// Shares of used RAM by kind. The top process groups are sorted by kind;
     /// heavy agent jobs move from "Dev tools" to "Agents"; loaded models count
     /// as "AI models"; the rest of used RAM is "System and other".
-    static func shares(processes: [ProcessInfo_Memory], agentJobsMB: Int, ollamaMB: Int, usedMB: Int) -> [MemoryShare] {
+    static func shares(processes: [ProcessInfo_Memory], agentJobsMB: Int, ollamaMB: Int, usedMB: Int, wiredMB: Int = 0) -> [MemoryShare] {
         var by: [MemoryShare.Kind: Int] = [:]
-        for p in processes { by[kind(of: p.name), default: 0] += p.memoryMB }
+        for p in processes where kind(of: p.name) != .system { by[kind(of: p.name), default: 0] += p.memoryMB }
         if agentJobsMB > 0 {
             let moved = min(agentJobsMB, by[.dev] ?? 0)
             by[.dev, default: 0] -= moved
@@ -105,9 +108,12 @@ enum MemoryMap {
         }
         by[.models] = max(by[.models] ?? 0, ollamaMB)
         var known = by.values.reduce(0, +)
-        if known > usedMB, known > 0 {
-            // Process footprints can add up to more than "used": scale them down.
-            let f = Double(usedMB) / Double(known)
+        // A footprint counts compressed memory at its full size, so footprints
+        // can add up to more than "used": scale them down. Wired memory is
+        // never part of an app, so it always stays in "System".
+        let room = max(0, usedMB - wiredMB)
+        if known > room, known > 0 {
+            let f = Double(room) / Double(known)
             for k in by.keys { by[k] = Int(Double(by[k]!) * f) }
             known = by.values.reduce(0, +)
         }
@@ -171,7 +177,8 @@ struct HeroSection: View {
     private var shares: [MemoryShare] {
         let jobsMB = state.agentJobs.allJobs.filter { !$0.isStopped }.reduce(0) { $0 + $1.rssMB }
         let ollamaMB = state.ollamaStatus?.isRunning == true ? (state.ollamaStatus?.totalVRAMMB ?? 0) : 0
-        return MemoryMap.shares(processes: state.processes, agentJobsMB: jobsMB, ollamaMB: ollamaMB, usedMB: usedMB)
+        return MemoryMap.shares(processes: state.processes, agentJobsMB: jobsMB, ollamaMB: ollamaMB, usedMB: usedMB,
+                                wiredMB: Int(state.stats.wiredBytes / 1_048_576))
     }
 
     var body: some View {
@@ -212,6 +219,19 @@ struct HeroSection: View {
                 MemoryMapBar(shares: shares, totalMB: totalMB, swapMB: swapMB)
                     .frame(height: 16)
                 MapLegend(shares: shares, swapMB: swapMB)
+                if let docker = state.dockerStats, docker.isLarge {
+                    HStack(spacing: 5) {
+                        Image(systemName: "shippingbox")
+                            .font(.system(size: 9))
+                            .foregroundStyle(MapPalette.dev)
+                            .frame(width: 8)
+                            .accessibilityHidden(true)
+                        Text(docker.summary)
+                            .font(.system(size: 11).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .help("Docker Desktop and its virtual machine, compressed memory included. The VM keeps memory that the containers no longer use.")
+                }
             }
 
             ForEach(alerts) { a in AlertRow(alert: a, onAction: onAction) }
@@ -480,8 +500,14 @@ struct VitalsGrid: View {
             out.append(Vital(label: "Disk free", value: formatMB(disk),
                              color: state.diskLevel == .critical ? .red : state.diskLevel == .low ? .orange : nil))
         }
+        if let load = state.cpuLoadPercent {
+            out.append(Vital(label: "CPU load", value: "\(load)%", color: load >= 90 ? .orange : nil))
+        }
         if let gpu = state.gpuMemory {
-            out.append(Vital(label: "GPU in use", value: gpu.allocatedFormatted))
+            if let load = gpu.loadPercent {
+                out.append(Vital(label: "GPU load", value: "\(load)%"))
+            }
+            out.append(Vital(label: "GPU memory", value: gpu.allocatedFormatted))
         }
         if let b = state.battery {
             if !b.onAC {
@@ -650,16 +676,28 @@ struct AICapacityCard: View {
         return "Ollama: \(n) model\(n == 1 ? "" : "s") loaded, \(o.totalVRAMFormatted)"
     }
 
+    /// From the memory that is free now. `checkModels()` is not right for this
+    /// line: it plans with the peak use of the past days.
     private var fitText: String? {
-        let fits = state.modelResults.filter {
-            if case .runsGreat = $0.feasibility { return true }
-            if case .runsOk = $0.feasibility { return true }
-            return false
+        guard let gpu = state.gpuMemory, gpu.recommendedMaxMB > 0, !aiModelDatabase.isEmpty else { return nil }
+        let reserve = AgentRoom.reserveMB(totalMB: Int(state.stats.totalGB * 1024), swapMB: Int(state.stats.swapUsedMB))
+        guard let best = ModelFit.largest(in: aiModelDatabase, availableMB: availableMB(gpu),
+                                          freeRAMMB: Int(state.stats.freeGB * 1024), reserveMB: reserve) else {
+            return "No model in the list fits now"
         }
-        guard let best = fits.max(by: { $0.bestQuant.ramRequiredMB < $1.bestQuant.ramRequiredMB }) else {
-            return state.modelResults.isEmpty ? nil : "No model in the list fits now"
-        }
-        return "Largest model that fits now: \(best.model.name) (\(formatMB(best.bestQuant.ramRequiredMB)))"
+        return "Largest model that fits now: \(best.model.name) (\(formatMB(best.quant.ramRequiredMB)))"
+    }
+}
+
+enum ModelFit {
+    /// The largest model that fits in `availableMB` and leaves `reserveMB` of
+    /// RAM free, so that macOS does not swap more.
+    static func largest(in models: [AIModel], availableMB: Int, freeRAMMB: Int, reserveMB: Int)
+        -> (model: AIModel, quant: AIQuantization)? {
+        let limit = min(availableMB, freeRAMMB - reserveMB)
+        return models.flatMap { m in m.quantizations.map { (model: m, quant: $0) } }
+            .filter { $0.quant.ramRequiredMB <= limit }
+            .max { $0.quant.ramRequiredMB < $1.quant.ramRequiredMB }
     }
 }
 

@@ -1,34 +1,46 @@
-// The same rule as DevPulse (TabSuspend.candidates): a web page tab that is
-// loaded, not the tab you see, not pinned, not playing sound, not kept active
-// by Chrome, and not used for 2 hours.
-const IDLE_MS = 2 * 3600 * 1000;
+import { isIdle, pickTabs } from "./lib.js";
 
-function isIdle(t, now) {
-  return !t.active && !t.pinned && !t.audible && !t.discarded && t.autoDiscardable !== false &&
-    t.status !== "unloaded" && /^https?:\/\//.test(t.url || "") &&
-    t.lastAccessed && now - t.lastAccessed >= IDLE_MS;
+const message = document.getElementById("message");
+
+async function send(msg) {
+  const r = await chrome.runtime.sendMessage(msg);
+  if (r?.error) message.textContent = `Not saved: ${r.error}`;
+  else window.close();
 }
+
+const all = await chrome.tabs.query({});
+const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
+for (const b of document.querySelectorAll("[data-scope]")) {
+  const n = current ? pickTabs(all, b.dataset.scope, current).length : 0;
+  b.append(Object.assign(document.createElement("span"), { textContent: n, className: "count" }));
+  b.disabled = n === 0;
+  // One selected tab is "this tab"; no tab group: nothing to show.
+  if ((b.dataset.scope === "selected" && n < 2) || (b.dataset.scope === "group" && n === 0)) b.hidden = true;
+  b.addEventListener("click", () => send({ cmd: "save", scope: b.dataset.scope }));
+}
+document.getElementById("open").addEventListener("click", () => send({ cmd: "openList" }));
+
+// MARK: suspend
+
+const suspend = document.getElementById("suspend");
 
 async function refresh() {
   const tabs = await chrome.tabs.query({});
   const idle = tabs.filter((t) => isIdle(t, Date.now()));
-  document.getElementById("total").textContent = tabs.length;
-  document.getElementById("sleeping").textContent = tabs.filter((t) => t.discarded || t.status === "unloaded").length;
-  document.getElementById("idle").textContent = idle.length;
-  const b = document.getElementById("suspend");
-  b.disabled = idle.length === 0;
-  b.textContent = idle.length ? `Suspend ${idle.length} idle tab${idle.length === 1 ? "" : "s"}` : "No idle tabs";
+  const sleeping = tabs.filter((t) => t.discarded || t.status === "unloaded").length;
+  suspend.disabled = idle.length === 0;
+  suspend.replaceChildren("Suspend idle tabs", Object.assign(document.createElement("span"), { textContent: idle.length, className: "count" }));
+  document.getElementById("memory").textContent = `${tabs.length} tabs, ${sleeping} suspended. Idle: not used for 2 hours. A click reloads a suspended tab; text you typed and did not send is lost.`;
   return idle;
 }
 
-document.getElementById("suspend").addEventListener("click", async () => {
-  const idle = await refresh();
+suspend.addEventListener("click", async () => {
   let done = 0;
-  for (const t of idle) {
-    try { if (await chrome.tabs.discard(t.id)) done++; } catch (e) { /* Chrome refused this tab */ }
+  for (const t of await refresh()) {
+    try { if (await chrome.tabs.discard(t.id)) done++; } catch {} // Chrome refused this tab
   }
-  document.getElementById("done").textContent = `Suspended ${done} tab${done === 1 ? "" : "s"}.`;
-  refresh();
+  message.textContent = `Suspended ${done} tab${done === 1 ? "" : "s"}.`;
+  await refresh();
 });
 
-refresh();
+await refresh();

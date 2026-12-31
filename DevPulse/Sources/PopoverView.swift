@@ -61,6 +61,11 @@ struct PopoverView: View {
                     VerdictCard(state: state, onAction: onAction)
                 }
 
+                if !state.oldDevServers.isEmpty {
+                    Divider().padding(.horizontal, 16)
+                    DevServerSection(state: state, onAction: onAction)
+                }
+
                 if let ports = state.portScan, ports.devPortCount > 0 {
                     Divider().padding(.horizontal, 16)
                     PortSection(state: state, onAction: onAction)
@@ -204,7 +209,7 @@ struct HeaderSection: View {
            let job = state.agentJobs.allJobs.filter({ $0.rssMB >= 1024 && !$0.isStopped }).max(by: { $0.rssMB < $1.rssMB }) {
             return "Would pause agent job: \(job.label) · \(job.rssFormatted)"
         }
-        if prefs.guardrailAutoKill, let top = state.processes.first {
+        if prefs.guardrailAutoKill, let top = state.processes.first(where: { MemoryMap.kind(of: $0.name) != .system }) {
             return "Likely target: \(top.displayName) · \(top.memoryFormatted)"
         }
         return "Tap to let DevPulse offer help at critical pressure"
@@ -648,11 +653,7 @@ struct OverheadSection: View {
             } else if let docker = state.dockerStats {
                 OverheadRow(
                     icon: "shippingbox",
-                    text: !docker.statsKnown
-                        ? "Docker VM, \(docker.vmFormatted) reserved"
-                        : docker.isIdle
-                        ? "Docker idle, \(docker.vmFormatted) reserved"
-                        : "\(docker.containerCount) containers using \(docker.containerFormatted)",
+                    text: docker.summary,
                     actionLabel: docker.statsKnown && (docker.wasteMB > 500 || docker.isIdle) ? "Restart VM…" : nil,
                     action: { onAction(.restartDockerVM) }
                 )
@@ -2928,6 +2929,7 @@ enum AppAction {
     case ollamaCancelPull
     case copyToClipboard(String)
     case killPort(Int32, label: String)
+    case stopDevServers([OldDevServer])
     case cleanArtifacts([DevArtifact])
     case debugWeeklySummary
     /// Remove the git worktrees that can go (after a confirm).
@@ -2952,6 +2954,12 @@ struct DiskWatchSection: View {
     /// Shown when worktrees can go, or when one folder changes a lot.
     static func isVisible(_ state: AppState) -> Bool {
         (state.worktreeSummary?.removable ?? 0) > 0 || (state.topChurn?.count ?? 0) >= 1000 || state.topGrowth != nil
+            || topWriter(state) != nil
+    }
+
+    /// Shown from 1 GB in the last hour.
+    private static func topWriter(_ state: AppState) -> DiskWriter? {
+        state.diskWriters.first.flatMap { $0.mb >= 1024 ? $0 : nil }
     }
 
     var body: some View {
@@ -2991,6 +2999,20 @@ struct DiskWatchSection: View {
                 .buttonStyle(.plain)
                 .help("This folder takes the disk space. Copy the command that shows more: devpulse churn")
             }
+            if let w = Self.topWriter(state) {
+                HStack(spacing: 8) {
+                    Image(systemName: "square.and.pencil")
+                        .font(.system(size: 10)).foregroundStyle(.secondary).frame(width: 14)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Writes most: \(w.name)")
+                            .font(.system(size: 11)).lineLimit(1).truncationMode(.middle)
+                        Text("\(formatMB(w.mb)) in the last hour" + (otherWriters.isEmpty ? "" : " · then \(otherWriters)"))
+                            .font(.system(size: 9)).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                    Spacer()
+                }
+                .help("Bytes written to the disk by your own programs, as on the Disk tab of Activity Monitor. For a live list: devpulse writers")
+            }
             if let c = state.topChurn, c.count >= 1000, c.group != state.topGrowth?.group {
                 Button { onAction(.showChurn) } label: {
                     HStack(spacing: 8) {
@@ -3012,6 +3034,12 @@ struct DiskWatchSection: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
+    }
+
+    /// "codex 1.2 GB, Notion 300 MB": the next two programs, if they matter.
+    private var otherWriters: String {
+        state.diskWriters.dropFirst().prefix(2).filter { $0.mb >= 100 }
+            .map { "\($0.name) \(formatMB($0.mb))" }.joined(separator: ", ")
     }
 
     private func shortPath(_ group: String) -> String {

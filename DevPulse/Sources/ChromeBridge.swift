@@ -170,7 +170,53 @@ enum TabSuspend {
 /// export is the one reliable way in. Group names are not in the export.
 enum OneTabImport {
     struct Item: Equatable { let url: String; let title: String }
-    struct Group: Equatable { let name: String; var items: [Item] }
+    struct Group: Equatable {
+        var name: String
+        var items: [Item]
+        /// Set when the source has them (a OneTab backup, a DevPulse Tabs file).
+        var id: String? = nil
+        var createdAt: Double? = nil
+        var color: String? = nil
+    }
+
+    /// A OneTab backup (its local backup, unpacked) or a DevPulse Tabs backup
+    /// file. Both keep group names, dates and colors. Nil: another format.
+    static func parseBackup(_ data: Data) -> [Group]? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        func item(_ d: [String: Any]) -> Item? {
+            (d["url"] as? String).map { Item(url: $0, title: d["title"] as? String ?? "") }
+        }
+        func date(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue }
+        if root["format"] as? String == "devpulse-tabs", let groups = root["groups"] as? [[String: Any]] {
+            return groups.map { g in
+                Group(name: g["name"] as? String ?? "", items: (g["tabs"] as? [[String: Any]] ?? []).compactMap(item),
+                      id: g["id"] as? String, createdAt: date(g["createdAt"]), color: g["color"] as? String)
+            }.filter { !$0.items.isEmpty }
+        }
+        guard let items = root["items"] as? [[String: Any]] else { return nil }
+        var tabs: [String: Item] = [:]
+        for d in items where d["type"] as? String == "tab" {
+            if let id = d["id"] as? String, let i = item(d) { tabs[id] = i }
+        }
+        // A folder holds groups, not tabs, so it gives no items here.
+        return items.filter { $0["type"] as? String == "group" }.map { g in
+            Group(name: g["label"] as? String ?? "", items: (g["childIds"] as? [String] ?? []).compactMap { tabs[$0] },
+                  id: g["id"] as? String, createdAt: date(g["createDate"]),
+                  color: g["groupType"] as? String == "tabGroup" ? (g["color"] as? String ?? "grey") : nil)
+        }.filter { !$0.items.isEmpty }.sorted { ($0.createdAt ?? 0) > ($1.createdAt ?? 0) }
+    }
+
+    /// Groups ready for the saved list. An id joins the parts of a group that
+    /// was split over two requests; a date keeps the order.
+    static func forSavedList(_ groups: [Group], fromText: Bool, now: Date = Date()) -> [Group] {
+        groups.enumerated().map { i, g in
+            var g = g
+            if fromText { g.name = "" }  // "Group 1" is a bookmark folder name
+            g.id = g.id ?? UUID().uuidString
+            g.createdAt = g.createdAt ?? (now.timeIntervalSince1970 * 1000).rounded() - Double(i)
+            return g
+        }
+    }
 
     static func parse(_ text: String) -> [Group] {
         var groups: [Group] = []
@@ -200,14 +246,15 @@ enum OneTabImport {
         var batch: [Group] = []
         var size = 0
         for g in groups {
-            var part = Group(name: g.name, items: [])
+            var part = g
+            part.items = []
             for item in g.items {
                 let n = item.url.utf8.count + item.title.utf8.count + 40
                 if size + n > maxBytes {
                     if !part.items.isEmpty { batch.append(part) }
                     if !batch.isEmpty { out.append(batch) }
                     batch = []; size = 0
-                    part = Group(name: g.name, items: [])
+                    part.items = []
                 }
                 part.items.append(item)
                 size += n
@@ -220,7 +267,50 @@ enum OneTabImport {
 
     static func json(_ groups: [Group]) -> [[String: Any]] {
         groups.map { g in
-            ["name": g.name, "items": g.items.map { ["url": $0.url, "title": $0.title] }]
+            var d: [String: Any] = ["name": g.name, "items": g.items.map { ["url": $0.url, "title": $0.title] }]
+            if let id = g.id { d["id"] = id }
+            if let t = g.createdAt { d["createdAt"] = t }
+            if let c = g.color { d["color"] = c }
+            return d
+        }
+    }
+}
+
+// MARK: Saved tabs backup
+
+/// Chrome deletes the data of an extension when you remove the extension. So
+/// the host writes the saved tabs to a file once a day.
+enum SavedTabsBackup {
+    static let keep = 7
+    static var dir: URL { ChromeExtension.supportDir.appendingPathComponent("saved-tabs") }
+
+    /// The backup files of this profile to delete: all but the newest `keep`.
+    static func expired(_ names: [String], profile: String) -> [String] {
+        Array(names.filter { $0.hasPrefix("\(profile)-") && $0.hasSuffix(".json") }.sorted(by: >).dropFirst(keep))
+    }
+
+    /// The backup file for an "exportGroups" reply.
+    static func file(from reply: [String: Any], now: Date = Date()) -> Data? {
+        guard let groups = reply["groups"] as? [[String: Any]], !groups.isEmpty else { return nil }
+        return try? JSONSerialization.data(withJSONObject: [
+            "format": "devpulse-tabs", "date": (now.timeIntervalSince1970 * 1000).rounded(), "groups": groups])
+    }
+
+    /// Write one backup a day for each profile. An empty list writes nothing,
+    /// so it never pushes out a good backup.
+    static func write(_ reply: [String: Any], to dir: URL = dir, now: Date = Date()) {
+        guard let profile = reply["profileId"] as? String,
+              profile.range(of: #"^[0-9a-zA-Z]+$"#, options: .regularExpression) != nil,
+              let data = file(from: reply, now: now) else { return }
+        let fm = FileManager.default
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX"); df.dateFormat = "yyyy-MM-dd"
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let file = dir.appendingPathComponent("\(profile)-\(df.string(from: now)).json")
+        guard (try? data.write(to: file, options: .atomic)) != nil else { return }
+        chmod(file.path, 0o600)
+        for name in expired((try? fm.contentsOfDirectory(atPath: dir.path)) ?? [], profile: profile) {
+            try? fm.removeItem(at: dir.appendingPathComponent(name))
         }
     }
 }
@@ -273,6 +363,15 @@ enum ChromeHost {
             unlink(path)
             exit(0)
         }
+        Thread.detachNewThread {
+            // The first backup waits until Chrome has started.
+            sleep(60)
+            while true {
+                let reply = ask(["cmd": "exportGroups"], waiters: waiters, seconds: 60)
+                SavedTabsBackup.write(reply)
+                sleep(6 * 3600)
+            }
+        }
         while true {
             let client = accept(server, nil, nil)
             if client < 0 { if errno == EINTR { continue }; break }
@@ -286,26 +385,26 @@ enum ChromeHost {
         defer { close(client) }
         UnixSocket.setTimeout(client, seconds: 30)
         guard let line = UnixSocket.readLine(client, max: 4_000_000),
-              var req = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+              let req = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
+        UnixSocket.writeLine(client, ask(req, waiters: waiters, seconds: 25))
+    }
+
+    /// Send one request to the extension and wait for its answer.
+    private static func ask(_ request: [String: Any], waiters: Waiters, seconds: Double) -> [String: Any] {
+        var req = request
         let id = UUID().uuidString
         req["id"] = id
         let sem = waiters.register(id)
         guard let msg = try? NativeMessage.encode(req), msg.count - 4 <= NativeMessage.maxToChrome else {
             _ = waiters.take(id)
-            UnixSocket.writeLine(client, ["error": "Request too large for Chrome"])
-            return
+            return ["error": "Request too large for Chrome"]
         }
         stdoutLock.lock()
         let ok = writeAll(fd: 1, data: msg)
         stdoutLock.unlock()
-        let reply: [String: Any]
-        if ok, sem.wait(timeout: .now() + 25) == .success, let r = waiters.take(id) {
-            reply = r
-        } else {
-            _ = waiters.take(id)
-            reply = ["error": "Chrome did not answer"]
-        }
-        UnixSocket.writeLine(client, reply)
+        if ok, sem.wait(timeout: .now() + seconds) == .success, let r = waiters.take(id) { return r }
+        _ = waiters.take(id)
+        return ["error": "Chrome did not answer"]
     }
 }
 

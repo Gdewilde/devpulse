@@ -126,6 +126,40 @@ final class ReplayKitAndOrcaTests: XCTestCase {
         XCTAssertTrue(ReplayKitRules.fix(for: s?.name).contains("chrome-rescue"))
     }
 
+    private let chrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+
+    private func proc(_ pid: Int32, _ ppid: Int32, _ args: String, elapsed: Int = 60) -> PSRow {
+        PSRow(pid: pid, ppid: ppid, uid: 501, cpuPercent: 20, rssKB: 1000, elapsedSec: elapsed, stat: "S", args: args)
+    }
+
+    func testSecondChromeNamesItsLauncher() {
+        let rows = [proc(10, 1, chrome, elapsed: 9000),
+                    proc(20, 1, "claude --resume abc"),
+                    proc(21, 20, "/bin/zsh /x/run-overnight.sh"),
+                    proc(22, 21, "node scripts/bench.mjs --token=secret"),
+                    proc(23, 22, chrome + " --no-first-run --headless --user-data-dir=/tmp/p")]
+        let c = ReplayKitRules.clash(rows: rows)
+        XCTAssertEqual(c?.pid, 23)
+        XCTAssertTrue(c?.headless ?? false)
+        XCTAssertEqual(c?.launcher, "node scripts/bench.mjs (PID 22, from claude)")
+        let d = ReplayKitRules.diagnose(rows: rows)
+        XCTAssertTrue(d.cause.contains("scripts/bench.mjs"))
+        XCTAssertFalse(d.cause.contains("secret"))
+        XCTAssertTrue(d.fix.contains("Playwright"))
+    }
+
+    func testAutomatedCopyIsReportedEvenWhenOlder() {
+        let rows = [proc(10, 1, chrome, elapsed: 60), proc(11, 1, chrome + " --headless", elapsed: 9000)]
+        XCTAssertEqual(ReplayKitRules.clash(rows: rows)?.pid, 11)
+        XCTAssertNil(ReplayKitRules.clash(rows: rows)?.launcher)
+    }
+
+    func testOneChromeOrAnotherAppIsNoClash() {
+        let helper = "/Applications/Google Chrome.app/Contents/Frameworks/x/Helpers/Google Chrome Helper (Renderer).app/Contents/MacOS/Google Chrome Helper (Renderer) --type=renderer"
+        let canary = "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary"
+        XCTAssertNil(ReplayKitRules.clash(rows: [proc(10, 1, chrome), proc(11, 10, helper), proc(12, 10, helper), proc(13, 1, canary)]))
+    }
+
     func testIdleOrcaWorktrees() {
         let now = Date()
         let old = now.addingTimeInterval(-20 * 86400), recent = now.addingTimeInterval(-3 * 86400)

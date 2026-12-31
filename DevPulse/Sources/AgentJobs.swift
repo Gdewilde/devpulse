@@ -32,7 +32,8 @@ struct PSRow: Equatable {
     let ppid: Int32
     let uid: UInt32
     let cpuPercent: Double
-    let rssKB: Int
+    /// `readPSTable` puts the footprint here when it can read it, RSS if not.
+    var rssKB: Int
     let elapsedSec: Int
     let stat: String
     let args: String
@@ -381,7 +382,11 @@ func readPSTable() -> [PSRow] {
     killAfter(proc, seconds: 15)
     let data = pipe.fileHandleForReading.readDataToEndOfFile()
     proc.waitUntilExit()
-    return parsePSTable(String(data: data, encoding: .utf8) ?? "")
+    return parsePSTable(String(data: data, encoding: .utf8) ?? "").map { r in
+        var r = r
+        r.rssKB = processMemoryKB(r.pid, rssKB: r.rssKB)
+        return r
+    }
 }
 
 /// Each agent CLI session of this user, with its process tree, memory, CPU
