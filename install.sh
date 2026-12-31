@@ -4,7 +4,10 @@
 
 set -euo pipefail
 
-LABEL="com.gj.devpulse"
+LABEL="com.devpulse.mem-check"
+# Older versions of this script used this label. Remove that job, so only one runs.
+LEGACY_LABEL="com.gj.devpulse"
+LEGACY_PLIST_PATH="$HOME/Library/LaunchAgents/${LEGACY_LABEL}.plist"
 PLIST_PATH="$HOME/Library/LaunchAgents/${LABEL}.plist"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 SCRIPT_PATH="${SCRIPT_DIR}/mem-check.sh"
@@ -21,6 +24,8 @@ for arg in "$@"; do
             echo "Uninstalling ${LABEL}..."
             launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
             rm -f "$PLIST_PATH"
+            launchctl bootout "gui/$(id -u)/${LEGACY_LABEL}" 2>/dev/null || true
+            rm -f "$LEGACY_PLIST_PATH"
             echo "Done. Removed launchd job and plist."
             exit 0
             ;;
@@ -73,6 +78,8 @@ EOF
 
 # Unload if already running, then load
 launchctl bootout "gui/$(id -u)/${LABEL}" 2>/dev/null || true
+launchctl bootout "gui/$(id -u)/${LEGACY_LABEL}" 2>/dev/null || true
+rm -f "$LEGACY_PLIST_PATH"
 launchctl bootstrap "gui/$(id -u)" "$PLIST_PATH"
 
 echo ""

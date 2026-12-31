@@ -22,7 +22,9 @@ extension CLI {
                 print("")
                 print("The extension (DevPulse Tabs) has no site access and cannot read pages.")
                 print("Chrome shows its permissions as: read your browsing history (tab titles and URLs),")
-                print("read and change your bookmarks (for the OneTab import), talk to DevPulse.")
+                print("read and change your bookmarks (for the bookmark import), see your tab groups and")
+                print("site icons, talk to DevPulse.")
+                print("Already loaded? Click the reload arrow of DevPulse Tabs in chrome://extensions.")
                 if !flags.contains("--no-open") { openExtensionsPage() }
                 return 0
             } catch {
@@ -59,6 +61,7 @@ extension CLI {
     }
 
     static func runTabs(flags: [String], json: Bool) -> Int32 {
+        if flags.contains("--saved") || flags.contains("--export") { return runSavedTabs(flags: flags, json: json) }
         let hours = flagValue(flags, "--hours").flatMap(Double.init) ?? Double(TabSuspend.defaultIdleSec) / 3600
         let idleSec = Int(hours * 3600)
         guard let tabs = ChromeBridge.listTabs() else {
@@ -101,52 +104,109 @@ extension CLI {
         return r.done > 0 ? 0 : 1
     }
 
+    /// The profile to use: the only one, or --profile N. Nil after an error.
+    private static func pickHost(_ flags: [String]) -> String? {
+        let hosts = ChromeBridge.hosts()
+        guard !hosts.isEmpty else { print("No Chrome profile is connected. Run: devpulse chrome setup"); return nil }
+        guard hosts.count > 1 else { return hosts[0] }
+        guard let n = flagValue(flags, "--profile").flatMap(Int.init), (1...hosts.count).contains(n) else {
+            print("\(hosts.count) Chrome profiles are connected. Pick one with --profile N (see devpulse chrome status).")
+            return nil
+        }
+        return hosts[n - 1]
+    }
+
+    /// The error in a reply, in words. An older extension does not know the
+    /// newer commands until Chrome loads it again.
+    private static func chromeError(_ reply: [String: Any]?) -> String? {
+        guard let reply else { return "Chrome did not answer." }
+        guard let err = reply["error"] as? String else { return nil }
+        guard err.contains("unknown command") else { return "Chrome refused: \(err)" }
+        return "Chrome still runs an older DevPulse Tabs. Run `devpulse chrome setup`, then click the reload arrow of DevPulse Tabs in chrome://extensions."
+    }
+
+    /// `devpulse tabs --saved`: open the saved list. `--export FILE`: write it to a backup file.
+    static func runSavedTabs(flags: [String], json: Bool) -> Int32 {
+        guard let host = pickHost(flags) else { return 1 }
+        guard flags.contains("--export") else {
+            if json {
+                let r = ChromeBridge.request(["cmd": "savedStats"], host: host)
+                if let err = chromeError(r) { fputs(err + "\n", stderr); return 1 }
+                printJSON(["groups": r?["groups"] ?? 0, "tabs": r?["tabs"] ?? 0])
+                return 0
+            }
+            if let err = chromeError(ChromeBridge.request(["cmd": "openList"], host: host)) { print(err); return 1 }
+            return 0
+        }
+        guard let file = flagValue(flags, "--export"), !file.hasPrefix("--") else {
+            print("Give a file: devpulse tabs --export saved-tabs.json"); return 2
+        }
+        let r = ChromeBridge.request(["cmd": "exportGroups"], host: host, timeout: 60)
+        if let err = chromeError(r) { print(err); return 1 }
+        guard let r, let data = SavedTabsBackup.file(from: r) else { print("The saved list is empty."); return 1 }
+        let path = (file as NSString).expandingTildeInPath
+        do { try data.write(to: URL(fileURLWithPath: path), options: .atomic) } catch {
+            print("Cannot write \(path): \(error.localizedDescription)"); return 1
+        }
+        print("Wrote \((r["groups"] as? [Any])?.count ?? 0) groups to \(path).")
+        return 0
+    }
+
     static func runOneTabImport(flags: [String]) -> Int32 {
-        let file = flags.first { !$0.hasPrefix("--") && Int($0) == nil }
-        let text: String
+        var skipNext = false
+        var file: String?
+        for f in flags {
+            if skipNext { skipNext = false; continue }
+            if f == "--profile" || f == "--folder" { skipNext = true; continue }
+            if !f.hasPrefix("--"), file == nil { file = f }
+        }
+        let data: Data
         if let file {
-            guard let t = try? String(contentsOfFile: (file as NSString).expandingTildeInPath, encoding: .utf8) else {
+            guard let d = FileManager.default.contents(atPath: (file as NSString).expandingTildeInPath) else {
                 print("Cannot read \(file)."); return 1
             }
-            text = t
+            data = d
         } else if isatty(fileno(stdin)) == 0 {
-            text = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            data = FileHandle.standardInput.readDataToEndOfFile()
         } else {
-            text = NSPasteboard.general.string(forType: .string) ?? ""
+            data = Data((NSPasteboard.general.string(forType: .string) ?? "").utf8)
         }
-        let groups = OneTabImport.parse(text)
+        let backup = OneTabImport.parseBackup(data)
+        var groups = backup ?? OneTabImport.parse(String(decoding: data, as: UTF8.self))
         let count = groups.reduce(0) { $0 + $1.items.count }
         guard count > 0 else {
             print("No OneTab links found. In OneTab, click \"Export / Import URLs\", copy the text,")
             print("then run `devpulse onetab-import` (it reads the clipboard), or give a file.")
             return 1
         }
-        let hosts = ChromeBridge.hosts()
-        guard !hosts.isEmpty else { print("No Chrome profile is connected. Run: devpulse chrome setup"); return 1 }
-        var host = hosts[0]
-        if hosts.count > 1 {
-            guard let n = flagValue(flags, "--profile").flatMap(Int.init), (1...hosts.count).contains(n) else {
-                print("\(hosts.count) Chrome profiles are connected. Pick one with --profile N (see devpulse chrome status).")
-                return 2
-            }
-            host = hosts[n - 1]
+        guard let host = pickHost(flags) else { return 1 }
+
+        let toBookmarks = flags.contains("--bookmarks")
+        var command: [String: Any] = ["cmd": "importGroups"]
+        if toBookmarks {
+            let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
+            let root = flagValue(flags, "--folder") ?? "OneTab import \(df.string(from: Date()))"
+            command = ["cmd": "importBookmarks", "root": root]
+            for i in groups.indices where groups[i].name.isEmpty { groups[i].name = "Group \(i + 1)" }
+            print("Found \(count) links in \(groups.count) groups. Adding them to Other bookmarks / \(root)…")
+        } else {
+            groups = OneTabImport.forSavedList(groups, fromText: backup == nil)
+            print("Found \(count) links in \(groups.count) groups. Adding them to the saved tabs…")
         }
-        let df = DateFormatter(); df.dateFormat = "yyyy-MM-dd"
-        let root = flagValue(flags, "--folder") ?? "OneTab import \(df.string(from: Date()))"
-        print("Found \(count) links in \(groups.count) groups. Adding them to Other bookmarks / \(root)…")
-        var created = 0, skipped = 0
+        var added = 0, skipped = 0
         for batch in OneTabImport.batches(groups) {
-            guard let r = ChromeBridge.request(["cmd": "importBookmarks", "root": root, "groups": OneTabImport.json(batch)],
-                                               host: host, timeout: 120) else {
-                print("Chrome did not answer. \(created) bookmarks were added so far; run the same command again to go on.")
+            command["groups"] = OneTabImport.json(batch)
+            let r = ChromeBridge.request(command, host: host, timeout: 120)
+            if let err = chromeError(r) {
+                print(err)
+                if added > 0 { print("\(added) links were added so far; run the same command again to go on.") }
                 return 1
             }
-            if let err = r["error"] as? String { print("Chrome refused: \(err)"); return 1 }
-            created += (r["created"] as? NSNumber)?.intValue ?? 0
-            skipped += (r["skipped"] as? NSNumber)?.intValue ?? 0
+            added += (r?[toBookmarks ? "created" : "tabs"] as? NSNumber)?.intValue ?? 0
+            skipped += (r?["skipped"] as? NSNumber)?.intValue ?? 0
         }
-        print("Added \(created) bookmarks\(skipped > 0 ? ", skipped \(skipped) that were already there or not valid" : "").")
-        print("Check them in Chrome (Cmd-Option-B). Then you can remove OneTab, which can read and change all your data on all websites.")
+        print("Added \(added) links\(skipped > 0 ? ", skipped \(skipped) that were already there or not valid" : "").")
+        print(toBookmarks ? "Check them in Chrome (Cmd-Option-B)." : "Check them with: devpulse tabs --saved")
         return 0
     }
 

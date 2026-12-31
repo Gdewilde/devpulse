@@ -11,6 +11,8 @@ class AppState: ObservableObject {
     @Published var chromeStats: ChromeStats? = nil
     @Published var inactiveServers: [InactiveServerGroup] = []
     @Published var verdict: RAMVerdict? = nil
+    /// CPU load since the refresh before, 0 to 100.
+    @Published var cpuLoadPercent: Int? = nil
     @Published var modelResults: [ModelCheckResult] = []
     @Published var swapTrend: SwapTrend = .stable
 
@@ -33,6 +35,8 @@ class AppState: ObservableObject {
     @Published var worktreeSummary: WorktreeSummary? = nil
     @Published var topChurn: ChurnTop? = nil
     /// The folder that grew most in the last 2 hours (1 GB or more).
+    /// The programs that wrote most to the disk in the last hour.
+    @Published var diskWriters: [DiskWriter] = []
     @Published var topGrowth: FolderGrowth? = nil
     /// Hours until the disk is full at the current rate; nil when it does not fill fast.
     @Published var diskHoursUntilFull: Double? = nil
@@ -77,6 +81,8 @@ struct OptimizerImpact {
     @Published var aiMemoryBudget: AIMemoryBudget? = nil
     @Published var claudeRouting: ClaudeRouting? = nil
     @Published var portScan: PortScanResult? = nil
+    @Published var oldDevServers: [OldDevServer] = []
+    @Published var isStoppingDevServers = false
     @Published var devArtifactScan: DevArtifactScan? = nil
     @Published var appRecommendations: [AppRecommendation] = []
     @Published var ssdHealth: SSDHealth? = nil
