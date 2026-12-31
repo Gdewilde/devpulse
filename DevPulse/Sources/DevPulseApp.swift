@@ -917,7 +917,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             guard UserPrompt.confirm(title: text.title, message: text.message, action: "Delete") else { return }
             DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 let busy = WorktreeScanner.processWorkingFolders()
-                if busy == nil { appendGuardrailLog("Clean folders: nothing deleted, lsof gave no answer") }
+                if busy == nil {
+                    appendGuardrailLog("Clean folders: nothing deleted, lsof gave no answer")
+                    notifyUser(title: "No folder deleted",
+                               body: "DevPulse could not check which folders are in use. Try again in a minute.")
+                }
                 _ = cleanDevArtifacts(devArtifactsNotInUse(artifacts, workingFolders: busy))
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self?.refreshData() }
             }

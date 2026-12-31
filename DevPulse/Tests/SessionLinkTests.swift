@@ -22,6 +22,14 @@ final class SessionLinkTests: XCTestCase {
         XCTAssertTrue(OrcaRules.parseTerminals(Data("{\"ok\":false}".utf8)).isEmpty)
     }
 
+    func testCleanupTerminalsAreUnknownOnError() {
+        func p(_ j: String) -> [OrcaTerminal]? { OrcaRules.parseAllTerminals(Data(j.utf8)) }
+        XCTAssertNil(p(""))
+        XCTAssertNil(p("{\"ok\":false,\"result\":{\"terminals\":[]}}"))
+        XCTAssertNil(p("{\"ok\":true,\"result\":{\"terminals\":[],\"truncated\":true}}"))
+        XCTAssertEqual(p("{\"ok\":true,\"result\":{\"terminals\":[],\"truncated\":false}}")?.count, 0)
+    }
+
     func testMatchByFolder() {
         let list = [t("a", "/o/ws/web"), t("b", "/o/ws/web-2"), t("c", "/o/ws/web/packages/api")]
         XCTAssertEqual(OrcaRules.match(cwd: "/o/ws/web", in: list)?.handle, "a")
