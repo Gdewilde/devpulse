@@ -8,6 +8,10 @@ extension CLI {
     /// are older than one day. `--stop PORT` stops one. `--stop` stops all that
     /// have no open connection.
     static func runServers(flags: [String], json: Bool) -> Int32 {
+        if let extra = unknownServersArgument(flags) {
+            fputs("devpulse: unknown or repeated argument \"\(extra)\". Nothing was stopped. Usage: devpulse servers [--days N] [--stop [PORT]] [--json]\n", stderr)
+            return 2
+        }
         var days = 1
         if let i = flags.firstIndex(of: "--days") {
             guard i + 1 < flags.count, let d = Int(flags[i + 1]), d >= 1 else {
@@ -63,5 +67,23 @@ extension CLI {
             print("\(servers.count) servers hold \(formatMB(servers.reduce(0) { $0 + $1.memoryMB })). Stop one: devpulse servers --stop PORT. Stop all that are not in use: devpulse servers --stop")
         }
         return code
+    }
+
+    /// The first argument that `servers` does not know or that comes twice, or
+    /// nil. A misplaced port (`servers 3000 --stop`) must be an error: if it is
+    /// ignored, `--stop` stops every server that is not in use.
+    static func unknownServersArgument(_ flags: [String]) -> String? {
+        var i = 0
+        var seen: Set<String> = []
+        while i < flags.count {
+            guard seen.insert(flags[i]).inserted else { return flags[i] }
+            let hasValue = i + 1 < flags.count && !flags[i + 1].hasPrefix("--")
+            switch flags[i] {
+            case "--json": i += 1
+            case "--days", "--stop": i += hasValue ? 2 : 1
+            default: return flags[i]
+            }
+        }
+        return nil
     }
 }

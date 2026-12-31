@@ -1,10 +1,17 @@
 # DevPulse
 
-**Website:** [devpulse.sh](https://devpulse.sh) · **Download:** [latest release](https://github.com/Gdewilde/devpulse/releases/latest)
+DevPulse is a Mac menu bar app for developers who run local models (Ollama, LM Studio, llama.cpp, MLX) and coding agents. It shows which project, app or Ollama model uses your RAM and swap, and how much memory you can get back.
 
-The only Mac performance tool that understands your dev workflow.
+**Install:** download the DMG from [the latest release](https://github.com/Gdewilde/devpulse/releases/latest), open it, and drag DevPulse to Applications.
+<!-- When the Homebrew cask exists, replace the Install line above with: brew install --cask devpulse -->
 
-DevPulse lives in your menu bar and tells you what's actually eating your RAM — per-project, per-app, with one-click actions. It knows the difference between Chrome's 59 helper processes and your IDE, detects zombie processes, catches Docker waste, and answers the question every developer asks: **"Do I need a new Mac?"**
+The current release (v1.7.0) is not notarized. On first launch, right-click DevPulse.app and select Open, or use System Settings > Privacy & Security > Open Anyway.
+
+<!-- TODO: screenshot. No image exists in this repo yet. Add the popover under memory pressure here. -->
+
+Coming in v1.8 (merged, not released yet): the Memory Guardrail, agent jobs, pause/resume, `devpulse budget`, disk and worktree cleanup, and suspend for idle Chrome tabs.
+
+**Website:** [devpulse.sh](https://devpulse.sh)
 
 ## Features
 
@@ -17,6 +24,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 
 **GPU / VRAM Monitoring**
 - Real-time GPU memory tracking via Metal + IOKit (system-wide)
+- GPU load in percent (system-wide), with a 24 h history in the timeline
 - Shows GPU allocated and available headroom for local AI models
 - Unified memory awareness for Apple Silicon
 
@@ -29,8 +37,8 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 **Zombie Hunter**
 - Detects orphaned dev processes (node, tsserver, LSPs, build tools)
 - Stale LSP and file watcher detection
-- Per-project zombie grouping with one-click kill
-- Background auto-optimizer kills zombies automatically every 5 minutes
+- Per-project zombie grouping with a Kill button; it asks before it kills
+- Background auto-optimizer: looks for zombie processes every 5 minutes and asks before it kills them (see Auto-Optimizer Agent)
 - Desktop notifications for new zombie detections
 
 **"Do I Need a New Mac?"**
@@ -65,7 +73,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Project attribution (which project is using :3000?)
 - Detects conflicts — multiple processes on the same port
 - Flags system conflicts (AirPlay Receiver on :5000)
-- One-click kill to free a port
+- Kill button to free a port; it asks first
 
 **Old Dev Servers**
 - Lists dev servers (Next.js, Vite, Astro, `http.server` and more) that are older than one day, with the folder, port, age and memory
@@ -79,7 +87,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Homebrew, Cargo, Gradle, pip, CocoaPods, npm, Yarn, pnpm, Bun caches
 - Ollama model files and HuggingFace cache
 - Per-category breakdown with total disk consumed
-- One-click cleanup of stale artifacts
+- Cleanup of stale artifacts; it asks first and shows the size and the folders
 
 **Session Profiles**
 - Auto-detects your current workspace (Frontend, Backend, Full Stack, etc.)
@@ -94,7 +102,8 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 
 **Auto-Optimizer Agent**
 - Background agent runs every 5 minutes
-- Auto-kills zombie processes, notifies about idle servers, warns about Chrome leaks
+- Notifies about zombie processes and idle servers, warns about Chrome leaks
+- Asks before it kills zombie processes (_Ask to kill zombie processes_, on by default). It asks only when the zombies use 256 MB or more; smaller sets stay in the popover with a Kill button. No answer in 2 minutes means it kills nothing
 - Tracks impact: zombies killed, memory freed, warnings sent
 - Toggle on/off from the popover
 
@@ -103,18 +112,18 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Reads the kernel's *real* VM pressure signal (the green/yellow/red in Activity Monitor) — not just `%used`, which can sit at 90% with zero pressure
 - Event-driven: reacts the instant the kernel raises pressure via `DispatchSource`, with an 8-second polling backstop — far faster than the 5-minute optimizer
 - Per-process RAM ceiling: flags any single workload (local model, runaway build, agent fan-out) that balloons past a configurable cap
-- **Kill before freeze** (opt-in, off by default): at *critical* pressure, force-quits the largest memory hog to keep the machine responsive — 60-second cooldown, full logging, and a notification naming what it killed
-- Tiered protection: system processes are *never* killed; editors and terminals (Code, Cursor, Xcode, Ghostty, iTerm…) are killed only as a **last resort** when one of them is itself the runaway and nothing safer would help — because a full freeze loses that work too
+- **Ask before kill** (opt-in, off by default: _Offer help at critical pressure (asks before any kill)_): at *critical* pressure, DevPulse finds the cause and asks you what to do. It offers to restart a bloated system daemon (fseventsd, Spotlight) or to quit an app large enough to help (at least 5% of RAM and 1 GB). It never kills without your yes; no answer in 2 minutes means it does nothing. 60-second cooldown and full logging
+- Tiered protection: system processes are *never* offered for a kill; editors and terminals (Code, Cursor, Xcode, Ghostty, iTerm…) are offered only as a **last resort** when one of them is itself the runaway, and the dialog warns that it can hold unsaved work
 - User allowlist for apps that must never be touched, even as a last resort
 - **Pause before kill** _(v1.8)_: when the heaviest offender is an agent job, it is paused (SIGSTOP), not killed — on by default once the guardrail is armed. Optionally pause instead of kill for every process group
 - **Agent sessions one by one** _(v1.8)_: at critical pressure the guardrail never offers to end all Claude Code sessions at once. It offers only idle sessions, by folder and size: no transcript write in the last 10 minutes and under 5% CPU. It picks the largest first, at most 5, only enough to free the needed memory, and at least one session always keeps running. A session whose idle time is unknown (Codex and other agent CLIs) counts as working and is never offered
 - Warnings name the heaviest agent job and the session that started it
-- Status banner in the popover (shown under pressure) reveals whether auto-kill is armed and the likely target; one tap to its settings
+- Status banner in the popover (shown under pressure) tells you whether the guardrail is armed and names the likely target; one tap to its settings
 
 **Agent Jobs** _(v1.8)_
 - Attributes heavy processes to the coding-agent session that started them (Claude Code, Codex, Gemini CLI, aider, goose, opencode…) by walking the parent-pid tree: `claude → zsh → node → python`
 - Jobs that were `nohup`'d or disowned and reparented to launchd are matched to a live session by working folder, and marked as such; when no session folder matches, they are listed as **detached, parent unknown** rather than blamed on anyone
-- Popover section "Agent jobs": per session (`claude · scene-pipeline`), each heavy child (CPU ≥ 50% or RSS ≥ 1 GB) with name, CPU%, RSS and elapsed time
+- Popover section "Agent jobs": per session (`claude · scene-pipeline`), each heavy child (CPU ≥ 50% or memory ≥ 1 GB) with name, CPU%, memory (as in Activity Monitor) and elapsed time
 - `devpulse jobs [--json]` for the same from the terminal or another agent
 
 **Pause / Resume** _(v1.8)_
@@ -124,6 +133,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - Paused state is kept in `~/Library/Application Support/DevPulse/paused.json` (with each process's start time, so a recycled pid is never mistaken for a paused one): the popover shows "Paused" across refreshes, and the CLI and app share it
 - `devpulse pause <pid|name>` / `devpulse resume <pid|name|all>`
 - The guardrail pauses agent jobs instead of killing them by default, and can pause instead of kill for everything else
+- What the guardrail paused continues by itself: after 2 minutes of normal pressure, one job at a time, the smallest first, and only when its memory fits. A job that must be paused again waits longer each time (30 minutes at most). One notice tells you when a job stays paused for 30 minutes. Jobs you paused yourself stay paused. Turn it off in Settings
 
 **Resource Budget** _(v1.8)_
 - `devpulse budget` — an admission check agents call before heavy work: free cores (sampled), available memory, swap, kernel pressure, and optionally how long you've been away from the keyboard
@@ -147,6 +157,7 @@ DevPulse lives in your menu bar and tells you what's actually eating your RAM �
 - `devpulse offenders` names the processes that caused trouble 3 or more times in 7 days, with the usual fix. One notice a day
 - `devpulse churn` shows the folders with the most file changes, and the hours in which fseventsd grew. fseventsd keeps a record of every file change, so a burst of writes (installs, builds, test runs in worktrees) or a hung app that watches files makes it grow. The fseventsd prompt names the top folders
 - Each 30 minutes DevPulse also measures the size of the busiest folders. The disk prompt, doctor and the popover ("Grows fast") name the folders that grew 1 GB or more in 2 hours. `devpulse churn` lists each measured folder with its growth
+- `devpulse writers` shows which programs write most to the disk now, and since they started (your own processes; macOS hides the counters of system processes). The popover names the top one when it wrote 1 GB or more in the last hour
 - `devpulse doctor` is one list of what to look at: memory pressure and swap room, disk and time to full (with purgeable space and the Time Machine local snapshots behind it), old swap that still holds disk space, the folders that grow, fseventsd, file changes, Docker Desktop (does it answer), repeat offenders and rules. Each item is OK, WATCH or ACT with the fix. It exits 1 when an item is ACT
 
 **Learn from answers** _(v1.8)_
@@ -211,19 +222,20 @@ over_. Any single workload that balloons past it — a runaway build, a model
 that loaded bigger than expected, an agent fan-out — gets flagged immediately.
 This is your early warning that one process is about to eat the machine.
 
-**3. Decide whether to arm auto-kill.**
-Auto-kill is **off by default** because it can lose unsaved work. Arm it if
-you run unattended or long workloads (overnight training, multi-hour agent
-runs, "70B model on a transatlantic flight") where a freeze costs you more
-than one app. When armed and pressure hits *critical*, DevPulse force-quits
-the largest hog to keep the box alive.
+**3. Decide whether to arm the guardrail.**
+_Offer help at critical pressure (asks before any kill)_ is **off by
+default**. Turn it on if you run long workloads (overnight training,
+multi-hour agent runs, "70B model on a transatlantic flight") where a freeze
+costs you more than one app. When it is on and pressure hits *critical*,
+DevPulse finds the cause and asks you what to do. It never kills without your
+yes. If you do not answer in 2 minutes, it does nothing.
 
 **4. Trust the protection tiers — but know what they do.**
-- **System processes are never killed** (WindowServer, kernel_task, Finder…).
-- **Editors and terminals are killed only as a last resort** — when one of
-  them is itself the runaway and nothing safer would relieve the pressure.
-  The reasoning: a full freeze loses that app's work *and* everything else,
-  so losing the one runaway app is the lesser evil.
+- **System processes are never offered for a kill** (WindowServer,
+  kernel_task, Finder…).
+- **Editors and terminals are offered only as a last resort**: when one of
+  them is itself the runaway and no other app is large enough to help. The
+  dialog then says that it can hold unsaved work, and you decide.
 - **Add your own untouchables** to the allowlist (_Never kill these_) for
   anything that must survive no matter what.
 
@@ -231,24 +243,34 @@ the largest hog to keep the box alive.
 With _Pause agent jobs instead of killing them_ on, the guardrail's first move
 at critical pressure is to SIGSTOP the heaviest agent job (a process a Claude
 Code / Codex session started) instead of killing anything. The job keeps its
-work; resume it from the popover or with `devpulse resume all`. A paused
-process still holds its memory, but nothing touches it, so the kernel
+work and continues by itself when pressure is normal again; to resume it
+sooner, use the popover or `devpulse resume all`. A paused process still holds its memory, but nothing touches it, so the kernel
 compresses or swaps it out first, and its CPU is free at once. If pressure is
-still critical after the cooldown, the guardrail moves on to the next
-offender. _Pause instead of kill for everything else_ extends this to every
-process group.
+still critical after the cooldown, the guardrail pauses the next agent job,
+or asks you about the largest app. _Pause instead of kill for everything
+else_ pauses the largest process group too, with no question, because a pause
+loses no work.
 
-**What happens during an event.** The guardrail SIGTERMs the target (a chance
-to flush), then SIGKILLs after 2 seconds. It respects a 60-second cooldown so
-it kills one offender, lets pressure settle, and only escalates if the machine
-is still dying. Every action is logged to
-`~/Library/Application Support/DevPulse/guardrail-log.txt` and announced with a
-notification naming what it killed and how much it freed.
+**What happens during an event.** DevPulse shows a _"Critical memory
+pressure"_ dialog that names the cause and its size, with one button per
+option (_Restart fseventsd_, _Quit &lt;app&gt;_ or _Kill &lt;process&gt;_, _Not Now_). It does
+nothing until you click:
+- **Quit** closes the app the normal way first, so it can save its state.
+  If the app still runs after 10 seconds, DevPulse ends it.
+- **Kill** (for a process that is not an app) sends SIGTERM, then SIGKILL
+  after 2 seconds.
+- **Not Now** keeps that target quiet for 30 minutes. No answer in
+  2 minutes means DevPulse does nothing.
+
+The guardrail waits 60 seconds between two prompts or actions. Every prompt,
+answer and action goes to
+`~/Library/Application Support/DevPulse/guardrail-log.txt`.
 
 **Reading the popover banner.** When you're under pressure the header shows:
-- 🛡️ _"Guardrail armed — auto-kill at critical pressure"_ + the likely target
-- 🛡️ _"Guardrail: warn only (auto-kill off)"_ — the default; it will warn, not act
-- 🛡️ red _"acting on critical pressure"_ — an event is in progress
+- 🛡️ _"Guardrail armed — ask to kill at critical pressure"_ + _"Likely target: …"_ (or _"Would pause agent job: …"_)
+- 🛡️ _"Guardrail armed — auto-pause at critical pressure"_ — when _Pause instead of kill for everything else_ is on
+- 🛡️ _"Guardrail: warn only"_ — the default; it will warn, not act
+- 🛡️ red _"Guardrail armed — acting on critical pressure"_ — pressure is critical now
 - a crossed shield if you've disabled it entirely
 
 Tap the banner to jump straight to its settings.
@@ -275,9 +297,10 @@ devpulse disk                                    # free space and quick wins
 devpulse disk --clean --test-builds              # also empty .cache/test-builds in idle projects
 devpulse worktrees --clean --thin-snapshots      # remove merged or idle worktrees
 devpulse churn                                   # folders with the most file changes, and their sizes
+devpulse writers                                 # programs that write most to the disk
 devpulse offenders                               # processes that keep causing trouble
 devpulse rules                                   # actions DevPulse does without asking
-devpulse timeline --png chart.png                # 24 h chart of memory, swap and disk
+devpulse timeline --png chart.png                # 24 h chart of memory, swap, GPU load and disk
 ```
 
 `status` and `watch` include battery — percent, AC state, time-to-empty,
@@ -314,9 +337,10 @@ inference latency.
 **Long-run watchdog.** `devpulse babysit --target-free-mb 8192 --json`
 runs as a background process during multi-hour workloads. It watches free
 VRAM, battery, and swap; when pressure builds and there's something safe
-to reclaim, it auto-cleans (unloads idle models, kills zombies) and
+to reclaim, it auto-cleans (unloads idle models) and
 emits a `cleanup` NDJSON event your script can checkpoint on. Built for
 the literal "70B model on an 11-hour transatlantic flight" workflow.
+It reports zombie processes but kills them only when you pass `--kill`.
 
 ```bash
 devpulse babysit --duration 660 --target-free-mb 8192 --json > flight.log &
@@ -464,7 +488,7 @@ DevPulse/Sources/
   AppAlternatives.swift    — Lighter alternative recommendations engine
   PortMonitor.swift        — Port scanning, conflict detection, process attribution
   AutoOptimizer.swift      — Background optimization agent
-  MemoryGuardrail.swift    — Anti swap-death: kernel pressure events, per-process ceiling, last-resort kill
+  MemoryGuardrail.swift    — Anti swap-death: kernel pressure events, per-process ceiling, ask before any kill
   CleanupActions.swift     — Quick Clean, smart cleanup, dev artifact scanner
   SessionProfiles.swift    — Session profile detection, switching, learning
   Preferences.swift        — App preferences and settings storage

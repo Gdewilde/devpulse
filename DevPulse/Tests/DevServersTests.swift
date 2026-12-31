@@ -121,4 +121,18 @@ final class DevServersTests: XCTestCase {
         XCTAssertEqual(paused.terminationStatus, SIGTERM)
         XCTAssertTrue(other.isRunning)
     }
+
+    // These call only the argument check. Do not call `CLI.run` here: if the
+    // check breaks, `--stop` would stop real servers on the test machine.
+    func testServersRefusesAMisplacedPort() {
+        for bad in [["3000", "--stop"], ["--stop", "--json", "3000"], ["--stop", "--days", "2", "3000"],
+                    ["--stop", "3000", "3001"], ["--stop=3000"], ["--stop", "--port", "3000"], ["--stop", "--help"],
+                    ["--stop", "--days", "2", "--stop", "3000"]] {
+            XCTAssertNotNil(CLI.unknownServersArgument(bad), bad.joined(separator: " "))
+        }
+        for good in [[], ["--json"], ["--stop"], ["--stop", "3000"], ["--stop", "3000", "--json"],
+                     ["--days", "2"], ["--days", "2", "--stop"], ["--stop", "--days", "2"]] as [[String]] {
+            XCTAssertNil(CLI.unknownServersArgument(good), good.joined(separator: " "))
+        }
+    }
 }

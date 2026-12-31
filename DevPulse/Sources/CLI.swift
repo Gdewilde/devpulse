@@ -14,7 +14,7 @@ enum CLI {
     /// Recognized subcommand strings. If the first arg matches, run as CLI.
     static let subcommands: Set<String> = [
         "status", "processes", "zombies", "ports", "servers", "ai", "clean", "watch",
-        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "timeline", "doctor", "chrome", "tabs", "onetab-import",
+        "babysit", "route", "jobs", "pause", "resume", "budget", "disk", "prune", "size", "quarantine", "undo", "agent-files", "show", "dupes", "offenders", "rules", "worktrees", "churn", "writers", "timeline", "doctor", "chrome", "tabs", "onetab-import",
         "render-popover", "help", "--help", "-h", "version", "--version",
     ]
 
@@ -40,6 +40,8 @@ enum CLI {
         let cmd = args.count >= 2 ? args[1] : "help"
         let flags = Array(args.dropFirst(2))
         let json = flags.contains("--json")
+
+        if let code = stopForArguments(cmd, flags) { return code }
 
         switch cmd {
         case "status":            return runStatus(json: json)
@@ -68,6 +70,7 @@ enum CLI {
         case "rules":             return runRules(flags: flags, json: json)
         case "worktrees":         return runWorktrees(flags: flags, json: json)
         case "churn":             return runChurn(flags: flags, json: json)
+        case "writers":           return runWriters(flags: flags, json: json)
         case "timeline":          return runTimeline(flags: flags, json: json)
         case "render-popover":    return runRenderPopover(flags: flags)
         case "chrome":            return runChrome(flags: flags, json: json)
@@ -88,8 +91,19 @@ enum CLI {
 
     // MARK: - Commands
 
+    /// The "gpu" object of `status --json` and `watch`.
+    static func gpuJSON(_ gpu: GPUMemoryInfo) -> [String: Any] {
+        var out: [String: Any] = ["allocatedMB": gpu.allocatedMB, "ceilingMB": gpu.recommendedMaxMB]
+        if let load = gpu.loadPercent { out["loadPercent"] = load }
+        return out
+    }
+
     static func runStatus(json: Bool) -> Int32 {
         let stats = MemoryStats.current()
+        let cpu = CPULoad()
+        _ = cpu.next()
+        Thread.sleep(forTimeInterval: 0.5)
+        let cpuPercent = cpu.next()
         let gpu = getGPUMemoryInfo()
         let battery = getBatteryStats()
         let zombies = getZombieProcesses()
@@ -117,11 +131,9 @@ enum CLI {
                     "projects": inactive.map(\.project),
                 ],
             ]
+            if let cpuPercent { out["cpu"] = ["loadPercent": cpuPercent] }
             if let gpu {
-                out["gpu"] = [
-                    "allocatedMB": gpu.allocatedMB,
-                    "ceilingMB": gpu.recommendedMaxMB,
-                ]
+                out["gpu"] = gpuJSON(gpu)
             }
             if let b = battery {
                 var bd: [String: Any] = [
@@ -140,8 +152,10 @@ enum CLI {
         print(String(format: "memory  %.1f / %.1f GB  (%.0f%%)  [%@]",
                      stats.usedGB, stats.totalGB, stats.usedPercent, stats.status.rawValue))
         print(String(format: "swap    %.1f GB", stats.swapUsedGB))
+        if let cpuPercent { print("cpu     load \(cpuPercent)%") }
         if let gpu {
-            print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB))
+            print(String(format: "gpu     %.1f / %.1f GB", gpu.allocatedGB, gpu.recommendedMaxGB)
+                  + (gpu.loadPercent.map { "  load \($0)%" } ?? ""))
         }
         if let b = battery {
             let charge = b.onAC ? (b.isCharging ? "charging" : "AC") : "battery"
@@ -168,6 +182,14 @@ enum CLI {
         return 0
     }
 
+    /// Text cut and padded to a column. Not `String(format: "%s")`: that needs
+    /// a C string and crashes with a Swift String.
+    static func column(_ text: String, _ width: Int, right: Bool = false) -> String {
+        let t = String(text.prefix(width))
+        let pad = String(repeating: " ", count: width - t.count)
+        return right ? pad + t : t + pad
+    }
+
     static func runProcesses(flags: [String], json: Bool) -> Int32 {
         let limit = parseIntFlag(flags, name: "-n") ?? 8
         let procs = getTopProcesses(limit: limit)
@@ -186,11 +208,8 @@ enum CLI {
         }
 
         for p in procs {
-            let line = String(format: "%-25s %8s  (%d procs)",
-                              String(p.displayName.prefix(25)),
-                              formatMB(p.memoryMB),
-                              p.childCount)
-            print(line)
+            print(column(p.displayName, 25) + " " + column(formatMB(p.memoryMB), 8, right: true)
+                  + "  (\(p.childCount) procs)")
             if let bd = p.breakdownSummary {
                 print("    \(bd)")
             }
@@ -223,11 +242,8 @@ enum CLI {
         }
 
         for z in zombies {
-            print(String(format: "%-20s %-12s %5d procs  %s",
-                         String(z.project.prefix(20)),
-                         z.kind.rawValue,
-                         z.count,
-                         formatMB(z.totalMB)))
+            print(column(z.project, 20) + " " + column(z.kind.rawValue, 12) + " "
+                  + column("\(z.count)", 5, right: true) + " procs  " + formatMB(z.totalMB))
         }
         let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
         let totalCount = zombies.reduce(0) { $0 + $1.count }
@@ -313,10 +329,12 @@ enum CLI {
             // Auto-clean path: only useful if cleanup could help — we need
             // either reclaimable idle models or zombies to act on.
             if autoClean, code != 0 {
+                // --auto-clean is the user's explicit opt-in for the zombie kill.
                 let actions = autoCleanForLoad(
                     monitor: monitor,
                     ollama: status,
-                    json: json
+                    json: json,
+                    killZombies: true
                 )
                 // Re-evaluate after cleanup.
                 let stats2 = MemoryStats.current()
@@ -527,7 +545,7 @@ enum CLI {
                     "usedPercent": stats.usedPercent,
                     "status": stats.status.rawValue,
                 ],
-                "gpu": gpu.map { ["allocatedMB": $0.allocatedMB, "ceilingMB": $0.recommendedMaxMB] } as Any,
+                "gpu": gpu.map(gpuJSON) as Any,
                 "battery": batteryDict as Any,
                 "zombies": [
                     "count": zombies.reduce(0) { $0 + $1.count },
@@ -567,6 +585,10 @@ enum CLI {
         // Free VRAM threshold (MB). Below this we trigger auto-clean.
         let targetFreeMB = parseIntFlag(flags, name: "--target-free-mb") ?? 2048
         let json = flags.contains("--json")
+        // Kill zombies only with the user's explicit yes (--kill), like
+        // `zombies --kill` and `clean --kill`. Without it, babysit only
+        // unloads idle models and reports the zombies it found.
+        let killZombies = flags.contains("--kill")
 
         setlinebuf(stdout)
         signal(SIGINT) { _ in exit(0) }
@@ -613,6 +635,7 @@ enum CLI {
             "intervalSec": interval,
             "targetFreeMB": targetFreeMB,
             "durationMin": durationMin as Any,
+            "killZombies": killZombies,
         ])
 
         while true {
@@ -646,9 +669,13 @@ enum CLI {
 
             // Trigger auto-clean only when there's something to reclaim and
             // we're under pressure. Avoid noise on healthy ticks.
-            let canReclaim = (ollama?.hasIdleModels ?? false) || !getZombieProcesses().isEmpty
+            let zombies = getZombieProcesses()
+            let canReclaim = (ollama?.hasIdleModels ?? false) || !zombies.isEmpty
             if !pressureReasons.isEmpty && canReclaim {
-                let actions = autoCleanForLoad(monitor: monitor, ollama: ollama, json: json)
+                let plan = zombieCleanupPlan(zombies, killAllowed: killZombies)
+                let actions = autoCleanForLoad(
+                    monitor: monitor, ollama: ollama, json: json, killZombies: killZombies
+                )
                 cleanupRuns += 1
 
                 let after = MemoryStats.current()
@@ -662,6 +689,9 @@ enum CLI {
                     "actions": actions,
                     "reclaimedMB": max(reclaimed, 0),
                     "availableForAIMB": afterBudget.availableForAIMB,
+                    "zombieProcs": plan.procCount,
+                    "zombieMB": plan.totalMB,
+                    "zombiesKilled": plan.kill,
                 ])
             }
 
@@ -750,38 +780,66 @@ enum CLI {
         }
     }
 
+    /// What to do with zombie procs during an auto-clean. DevPulse never
+    /// kills a process without the user's yes: `kill` is true only when the
+    /// caller passed an explicit opt-in flag and there is something to kill.
+    struct ZombieCleanupPlan: Equatable {
+        let pids: [Int32]
+        let procCount: Int
+        let totalMB: Int
+        let kill: Bool
+        /// Human-readable action line, or nil when there are no zombies.
+        let action: String?
+    }
+
+    static func zombieCleanupPlan(_ zombies: [ZombieGroup], killAllowed: Bool) -> ZombieCleanupPlan {
+        let pids = zombies.flatMap(\.pids)
+        let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
+        guard !pids.isEmpty else {
+            return ZombieCleanupPlan(pids: [], procCount: 0, totalMB: 0, kill: false, action: nil)
+        }
+        let action = killAllowed
+            ? "killed \(pids.count) zombie procs (\(formatMB(totalMB)) reclaimed)"
+            : "found \(pids.count) zombie procs (\(formatMB(totalMB))), not killed: pass --kill to kill them"
+        return ZombieCleanupPlan(pids: pids, procCount: pids.count, totalMB: totalMB,
+                                 kill: killAllowed, action: action)
+    }
+
     /// Perform the safe cleanup actions before loading a large model:
-    /// unload idle Ollama models and kill orphaned dev procs. Returns
+    /// unload idle Ollama models and, only when `killZombies` is true (the
+    /// user's explicit opt-in), kill orphaned dev procs. Returns
     /// human-readable action strings for reporting back to the caller.
     static func autoCleanForLoad(
         monitor: OllamaMonitor,
         ollama: OllamaStatus?,
-        json: Bool
+        json: Bool,
+        killZombies: Bool
     ) -> [String] {
         var actions: [String] = []
+        var freed = false
 
         // 1. Unload idle Ollama models (frees VRAM directly).
         if let s = ollama {
             for model in s.idleModels {
                 if monitor.unloadModel(model.name) {
+                    freed = true
                     actions.append("unloaded idle ollama model: \(model.name) (\(model.sizeFormatted))")
                 }
             }
         }
 
-        // 2. Kill zombie procs (orphaned dev tools, stale LSPs, watchers).
-        let zombies = getZombieProcesses()
-        if !zombies.isEmpty {
-            let pids = zombies.flatMap(\.pids)
-            let totalMB = zombies.reduce(0) { $0 + $1.totalMB }
-            for pid in pids { kill(pid, SIGTERM) }
+        // 2. Zombie procs (orphaned dev tools, stale LSPs, watchers):
+        // kill only with the user's opt-in, else report them.
+        let plan = zombieCleanupPlan(getZombieProcesses(), killAllowed: killZombies)
+        if plan.kill {
+            for pid in plan.pids { kill(pid, SIGTERM) }
             Thread.sleep(forTimeInterval: 1)
-            for pid in pids { kill(pid, SIGKILL) }
-            actions.append("killed \(pids.count) zombie procs (\(formatMB(totalMB)) reclaimed)")
+            for pid in plan.pids { kill(pid, SIGKILL) }
         }
+        if let action = plan.action { actions.append(action) }
 
         // Give the kernel a moment to reflect freed memory before re-eval.
-        if !actions.isEmpty {
+        if freed || plan.kill {
             Thread.sleep(forTimeInterval: 1)
         }
 
@@ -810,9 +868,10 @@ enum CLI {
                                        kill zombies, then re-evaluate
           clean [--dry-run] [--kill]   reclaim DerivedData / docker / dev caches (--kill: zombies too)
           watch [--interval SECS]      stream NDJSON ticks (default 15s)
-          babysit [--target-free-mb N] [--duration MIN] [--json]
-                                       long-run watchdog: auto-cleans when
-                                       VRAM/battery/swap cross thresholds
+          babysit [--target-free-mb N] [--duration MIN] [--kill] [--json]
+                                       long-run watchdog: unloads idle models when
+                                       VRAM/battery/swap cross thresholds and
+                                       reports zombies (--kill: kill them too)
           route [--task X] [--model-size-mb N] [--privacy-only]
                 [--max-latency-ms N] [--prefer cost|quality|latency]
                                        hybrid local/cloud routing decision.
@@ -875,6 +934,7 @@ enum CLI {
                     [--thin-snapshots] or idle and fully committed; --clean
                                        removes them (branches stay);
                                        --thin-snapshots frees the space now
+          writers [--seconds N]        programs that write most to the disk
           churn [--hours N]            folders with the most file changes, and
                                        the hours in which fseventsd grew
           timeline [--hours N] [--png FILE] [--dark]

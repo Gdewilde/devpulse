@@ -43,4 +43,30 @@ final class TimelineChartTests: XCTestCase {
     func testDockerRestartIsARestartMark() {
         XCTAssertEqual(GuardrailLogEvents.kind(of: "Docker restart — Docker Desktop quit and started again."), .restart)
     }
+
+    func testGPULoadIsTheBucketAverage() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func pt(_ minsAgo: Double, gpu: Int?) -> TimelinePoint {
+            TimelinePoint(timestamp: now.addingTimeInterval(-minsAgo * 60), usedMB: 0, swapMB: 0, compressedMB: 0,
+                          topProcess: "", topProcessMB: 0, gpuLoadPercent: gpu)
+        }
+        let d = TimelineChartData.build(points: [pt(30, gpu: nil), pt(3, gpu: nil), pt(2, gpu: 100), pt(1, gpu: 10)],
+                                        marks: [], now: now, totalRAMGB: 64)
+        XCTAssertNil(d.points.first!.gpuLoad)
+        XCTAssertEqual(d.points.last!.gpuLoad, 55)
+    }
+
+    func testGPUPerformanceFromDriverStatistics() {
+        let p = GPUPerformance(statistics: ["In use system memory": NSNumber(value: Int64(3_221_225_472)),
+                                            "Device Utilization %": NSNumber(value: 93)])
+        XCTAssertEqual(p, GPUPerformance(inUseMB: 3072, loadPercent: 93))
+        XCTAssertEqual(GPUPerformance(statistics: [:]), GPUPerformance())
+        XCTAssertEqual(TimelineStore.average([90, 10, 21]), 40)
+        XCTAssertNil(TimelineStore.average([]))
+    }
+
+    func testGPUJSONLeavesOutAnUnknownLoad() {
+        XCTAssertEqual(CLI.gpuJSON(GPUMemoryInfo(allocatedMB: 1, recommendedMaxMB: 2, loadPercent: 7))["loadPercent"] as? Int, 7)
+        XCTAssertNil(CLI.gpuJSON(GPUMemoryInfo(allocatedMB: 1, recommendedMaxMB: 2))["loadPercent"])
+    }
 }

@@ -236,10 +236,12 @@ extension OrcaRules {
 
     /// Worktrees Orca made that can go: not the main checkout, not pinned,
     /// no live terminal, no process working in it, and archived or idle for
-    /// `idleDays`. Only folders under `root` (Orca's own workspaces).
-    static func idleWorktrees(_ all: [OrcaWorktree], terminals: [OrcaTerminal], workingFolders: [String],
+    /// `idleDays`. Only folders under `root` (Orca's own workspaces). None when
+    /// the working folders are unknown (nil).
+    static func idleWorktrees(_ all: [OrcaWorktree], terminals: [OrcaTerminal], workingFolders: [String]?,
                               root: String, now: Date, idleDays: Int = idleDays) -> [OrcaWorktree] {
-        all.filter { w in
+        guard let workingFolders else { return [] }
+        return all.filter { w in
             guard !w.main, !w.pinned, w.path.hasPrefix(root + "/") else { return false }
             if terminals.contains(where: { $0.worktreePath == w.path || $0.worktreePath.hasPrefix(w.path + "/") }) { return false }
             if workingFolders.contains(where: { $0 == w.path || $0.hasPrefix(w.path + "/") }) { return false }

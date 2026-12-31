@@ -41,9 +41,37 @@ enum QuarantineRules {
 
     static func root(home: String) -> String { home + "/.devpulse-quarantine" }
 
-    /// Why `path` cannot go to the quarantine, or nil when it can.
-    /// `workingFolders`: the current folders of running processes.
-    static func refusal(path: String, home: String, workingFolders: [String]) -> String? {
+    /// `path` as the disk has it, for the checks below. macOS ignores case and
+    /// follows symlinks, so `~/.SSH` and a link into `~/.ssh` are the same
+    /// folder as `~/.ssh`. The last part is not followed: a move takes the
+    /// link itself. A path below the real home comes back below `home`.
+    /// Nil when nothing is there.
+    static func diskPath(_ path: String, home: String) -> String? {
+        let ns = path as NSString
+        guard let parent = realPath(ns.deletingLastPathComponent),
+              let name = try? URL(fileURLWithPath: path).resourceValues(forKeys: [.nameKey]).name else { return nil }
+        if ns.lastPathComponent.isEmpty || path == "/" { return "/" }
+        return belowHome(parent == "/" ? "/" + name : parent + "/" + name, home: home)
+    }
+
+    /// `real` (a resolved path) with the real home written as `home`.
+    static func belowHome(_ real: String, home: String) -> String {
+        guard let h = realPath(home), h != home else { return real }
+        if real == h { return home }
+        return real.hasPrefix(h + "/") ? home + real.dropFirst(h.count) : real
+    }
+
+    private static func realPath(_ path: String) -> String? {
+        guard let c = realpath(path, nil) else { return nil }
+        defer { free(c) }
+        return String(cString: c)
+    }
+
+    /// Why `path` cannot go to the quarantine, or nil when it can. Names are
+    /// compared without case, as the disk does.
+    /// `workingFolders`: the current folders of running processes. Nil when
+    /// they are unknown: then every path counts as in use.
+    static func refusal(path: String, home: String, workingFolders: [String]?) -> String? {
         guard path.hasPrefix("/"), !path.contains("/../"), !path.hasSuffix("/..") else {
             return "not a full path"
         }
@@ -51,16 +79,20 @@ enum QuarantineRules {
         if p == home || home.hasPrefix(p + "/") || p == "/" { return "it holds your home folder" }
         guard p.hasPrefix(home + "/") else { return "outside your home folder" }
         let rel = String(p.dropFirst(home.count + 1))
-        let parts = rel.split(separator: "/").map(String.init)
-        if parts.count == 1, protectedHomeChildren.contains(parts[0]) { return "a main folder of your home" }
+        let parts = rel.lowercased().split(separator: "/").map(String.init)
+        if parts.count == 1, protectedHomeChildren.contains(where: { $0.lowercased() == parts[0] }) { return "a main folder of your home" }
         if parts.first == ".devpulse-quarantine" { return "already in the quarantine" }
         if let last = parts.last, protectedNames.contains(last) || last.hasSuffix(".pem") || last.hasSuffix(".key") {
             return "it holds secrets or settings"
         }
-        if parts.contains(".ssh") || parts.contains(".gnupg") || rel.hasPrefix("Library/Keychains") {
+        if parts.contains(".ssh") || parts.contains(".gnupg") || rel.lowercased().hasPrefix("library/keychains") {
             return "it holds keys"
         }
-        if let busy = workingFolders.first(where: { $0 == p || $0.hasPrefix(p + "/") }) {
+        guard let workingFolders else { return "DevPulse cannot see which folders are in use (lsof gave no answer)" }
+        if let busy = workingFolders.first(where: {
+            let f = $0.lowercased(), q = p.lowercased()
+            return f == q || f.hasPrefix(q + "/")
+        }) {
             return "a running process works in it (\(busy))"
         }
         return nil
@@ -92,9 +124,11 @@ enum Quarantine {
     /// Move `paths` to the quarantine as one entry (one undo). Each item keeps
     /// its path below home inside the entry. Blocks (it measures the items).
     static func move(_ paths: [String], home: String = NSHomeDirectory(), now: Date = Date(),
-                     workingFolders: [String]? = nil) -> MoveResult {
+                     workingFolders: [String]? = nil,
+                     readFolders: () -> [String]? = WorktreeScanner.processWorkingFolders) -> MoveResult {
         let fm = FileManager.default
-        let folders = workingFolders ?? WorktreeScanner.processWorkingFolders() ?? []
+        // lsof gives real paths.
+        let folders = (workingFolders ?? readFolders())?.map { QuarantineRules.belowHome($0, home: home) }
         let root = QuarantineRules.root(home: home)
         try? fm.createDirectory(atPath: root, withIntermediateDirectories: true)
         var rst = stat()
@@ -107,9 +141,11 @@ enum Quarantine {
         let id = QuarantineRules.newID(now: now)
         let dir = root + "/" + id
         for path in paths {
-            let p = (path as NSString).standardizingPath
+            let typed = (path as NSString).standardizingPath
             var st = stat()
-            guard lstat(p, &st) == 0 else { refused.append((p, "not found")); continue }
+            guard lstat(typed, &st) == 0, let p = QuarantineRules.diskPath(typed, home: home) else {
+                refused.append((typed, "not found")); continue
+            }
             if let why = QuarantineRules.refusal(path: p, home: home, workingFolders: folders) {
                 refused.append((p, why)); continue
             }
