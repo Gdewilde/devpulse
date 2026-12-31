@@ -1561,7 +1561,7 @@ struct AIMemorySection: View {
 
                     // Context window estimates
                     if budget.availableForAIMB > 512 || budget.reclaimableFromIdleMB > 0 {
-                        Text("MAX CONTEXT (ESTIMATE)")
+                        Text("MAX CONTEXT AT Q4 (ESTIMATE)")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.tertiary)
                             .textCase(.uppercase)
@@ -1595,24 +1595,21 @@ struct AIMemorySection: View {
     }
 
 
-    @ViewBuilder
     private func contextRow(_ name: String, _ tokens: Int) -> some View {
-        if tokens > 0 {
-            HStack {
-                Text(name)
-                    .font(.system(size: 10))
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(formatTokens(tokens))
-                    .font(.system(size: 10, design: .monospaced))
-                    .foregroundStyle(tokens >= 8192 ? Color.primary : Color.orange)
-            }
+        HStack {
+            Text(name)
+                .font(.system(size: 10))
+                .foregroundStyle(.secondary)
+            Spacer()
+            Text(tokens > 0 ? formatTokens(tokens) : "does not fit")
+                .font(.system(size: 10, design: .monospaced))
+                .foregroundStyle(tokens >= 8192 ? Color.primary : Color.orange)
         }
     }
 
     private func formatTokens(_ tokens: Int) -> String {
-        if tokens >= 1_000_000 { return String(format: "%.0fM tokens", Double(tokens) / 1_000_000) }
-        if tokens >= 1_000 { return String(format: "%.0fK tokens", Double(tokens) / 1_000) }
+        // 1K = 1,024 tokens, as in model names: 32,768 is "32K".
+        if tokens >= 1_024 { return "\(tokens / 1_024)K tokens" }
         return "\(tokens) tokens"
     }
 }

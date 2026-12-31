@@ -667,14 +667,41 @@ struct AIMemoryBudget {
         return perToken * 1024 / 1_048_576
     }
 
-    /// Max context tokens whose KV cache fits in the free AI memory.
-    /// Counts only the KV cache: the model weights are not subtracted here.
+    /// Size in MB of the Q4_K_M weights of the same representative models.
+    /// Source: the model layer in the Ollama registry, read one case
+    /// (https://registry.ollama.ai/v2/library/<model>/manifests/<tag>):
+    /// qwen2.5:3b 1,929,903,008 bytes, qwen2.5:7b 4,683,073,952,
+    /// qwen2.5:14b 8,988,110,688, qwen2.5:32b 19,851,336,288,
+    /// llama3.3:70b 42,520,398,528, llama3.1:405b 243,069,610,720.
+    static func q4WeightsMB(modelParamB: Int) -> Int {
+        switch modelParamB {
+        case ...3:  return 1_840
+        case ...8:  return 4_466
+        case ...14: return 8_572
+        case ...32: return 18_932
+        case ...72: return 40_551
+        default:    return 231_809
+        }
+    }
+
+    /// Context limit in tokens of the same representative models.
+    /// Source: `context_length` in the GGUF header of the Ollama registry
+    /// files, read one case: qwen2.5 3b, 7b, 14b and 32b 32,768;
+    /// llama3.3:70b and llama3.1:405b 131,072. Other models differ.
+    static func contextLimit(modelParamB: Int) -> Int {
+        modelParamB <= 32 ? 32_768 : 131_072
+    }
+
+    /// Max context tokens that fit in the free AI memory after the Q4_K_M
+    /// weights are loaded, up to the model's own context limit. 0 means that
+    /// the weights alone do not fit. Compute buffers are not included.
     func maxContextTokens(modelParamB: Int, kvCache: KVCacheType = .f16) -> Int {
         let kvCostPerKTokenMB = Self.kvCostPerKTokenMB(modelParamB: modelParamB, kvCache: kvCache)
-        let availableMB = Double(availableForAIMB + reclaimableFromIdleMB)
+        let freeMB = availableForAIMB + reclaimableFromIdleMB
+        let availableMB = Double(freeMB - Self.q4WeightsMB(modelParamB: modelParamB))
         guard kvCostPerKTokenMB > 0, availableMB > 0 else { return 0 }
         let kTokens = availableMB / kvCostPerKTokenMB
-        return Int(kTokens * 1024)
+        return min(Int(kTokens * 1024), Self.contextLimit(modelParamB: modelParamB))
     }
 
     /// Build from current system state.

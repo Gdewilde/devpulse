@@ -26,9 +26,25 @@ final class KVCacheEstimateTests: XCTestCase {
         XCTAssertEqual(costs, costs.sorted())
     }
 
-    func testSeventyBContextAt16GBFree() {
-        // 16,384 MB / 0.3125 MB per token = 52,428 tokens (old estimate: 5,592,405).
-        XCTAssertEqual(budget(freeMB: 16_384).maxContextTokens(modelParamB: 70), 52_428)
+    func testSeventyBContextSubtractsTheWeights() {
+        // (49,152 - 40,551) MB / 0.3125 MB per token = 27,523 tokens.
+        XCTAssertEqual(budget(freeMB: 49_152).maxContextTokens(modelParamB: 70), 27_523)
+    }
+
+    func testWeightsThatDoNotFitGiveZero() {
+        XCTAssertEqual(budget(freeMB: 16_384).maxContextTokens(modelParamB: 70), 0)
+        XCTAssertEqual(budget(freeMB: 40_551).maxContextTokens(modelParamB: 70), 0)
+        XCTAssertGreaterThan(budget(freeMB: 40_552).maxContextTokens(modelParamB: 70), 0)
+        XCTAssertEqual(budget(freeMB: 16_384).maxContextTokens(modelParamB: 32), 0)
+        XCTAssertGreaterThan(budget(freeMB: 16_384).maxContextTokens(modelParamB: 14), 0)
+    }
+
+    func testContextStopsAtTheModelLimit() {
+        XCTAssertEqual(budget(freeMB: 131_072).maxContextTokens(modelParamB: 7), 32_768)
+        XCTAssertEqual(budget(freeMB: 131_072).maxContextTokens(modelParamB: 32), 32_768)
+        XCTAssertEqual(budget(freeMB: 131_072).maxContextTokens(modelParamB: 70), 131_072)
+        // Under the limit, memory decides.
+        XCTAssertLessThan(budget(freeMB: 5_120).maxContextTokens(modelParamB: 7), 32_768)
     }
 
     func testMonotonicInFreeMemory() {
@@ -41,8 +57,8 @@ final class KVCacheEstimateTests: XCTestCase {
             }
         }
         // Reclaimable memory from idle models counts the same as free memory.
-        XCTAssertEqual(budget(freeMB: 8_192, reclaimableMB: 8_192).maxContextTokens(modelParamB: 70),
-                       budget(freeMB: 16_384).maxContextTokens(modelParamB: 70))
+        XCTAssertEqual(budget(freeMB: 40_960, reclaimableMB: 8_192).maxContextTokens(modelParamB: 70),
+                       budget(freeMB: 49_152).maxContextTokens(modelParamB: 70))
     }
 
     func testNoFreeMemoryGivesZero() {
@@ -50,7 +66,7 @@ final class KVCacheEstimateTests: XCTestCase {
     }
 
     func testQuantizedKVCacheScales() {
-        let b = budget(freeMB: 16_384)
+        let b = budget(freeMB: 49_152)
         let f16 = b.maxContextTokens(modelParamB: 70)
         XCTAssertEqual(Double(b.maxContextTokens(modelParamB: 70, kvCache: .q8_0)), Double(f16 * 2), accuracy: 2)
         XCTAssertEqual(Double(b.maxContextTokens(modelParamB: 70, kvCache: .q4_0)), Double(f16 * 4), accuracy: 4)
