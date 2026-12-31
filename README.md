@@ -326,7 +326,8 @@ fi
 
 Exit codes are stable: `0` fits, `1` won't fit, `2` fits after unloading
 idle models (names emitted on stdout), `3` tight. The JSON form includes
-the unload candidates so agents can act without re-querying.
+the unload candidates so agents can act without re-querying. `64` means a
+wrong argument, for example `42GB`: give the size in MB.
 
 **Continuous self-tuning.** A long-running agent loop tails
 `devpulse watch --json` (NDJSON, one snapshot per tick) and reacts to
